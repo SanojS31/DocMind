@@ -1,1 +1,1 @@
-export const name = "api";
+export { createApp } from "./app.js";
