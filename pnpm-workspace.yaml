@@ -17,3 +17,4 @@ minimumReleaseAgeExclude:
 # pnpm blocks dependency install scripts by default; esbuild (used by vitest/tsx) needs its binary.
 allowBuilds:
   esbuild: true
+  msgpackr-extract: false

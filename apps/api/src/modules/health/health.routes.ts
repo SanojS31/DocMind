@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { pingMongo, pingRedis, type RedisClient } from "@docmind/core";
+import { pingMongo, pingRedis, type RedisClient, type Storage } from "@docmind/core";
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -17,7 +17,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function createHealthRouter(redis: RedisClient): Router {
+interface Deps {
+  redis: RedisClient;
+  storage: Storage;
+}
+
+export function createHealthRouter({ redis, storage }: Deps): Router {
   const router = Router();
 
   // Liveness: the process is up. Does not touch dependencies.
@@ -32,14 +37,15 @@ export function createHealthRouter(redis: RedisClient): Router {
         () => "ok" as const,
         () => "down" as const,
       );
-    const [mongo, redisStatus] = await Promise.all([
+    const [mongo, redisStatus, storageStatus] = await Promise.all([
       check(() => pingMongo()),
       check(() => pingRedis(redis)),
+      check(() => storage.ping()),
     ]);
-    const ready = mongo === "ok" && redisStatus === "ok";
+    const ready = mongo === "ok" && redisStatus === "ok" && storageStatus === "ok";
     res.status(ready ? 200 : 503).json({
       status: ready ? "ready" : "not_ready",
-      checks: { mongo, redis: redisStatus },
+      checks: { mongo, redis: redisStatus, storage: storageStatus },
     });
   });
 

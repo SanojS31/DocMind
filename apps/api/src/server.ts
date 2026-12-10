@@ -1,4 +1,10 @@
-import { connectMongo, createRedis, disconnectMongo } from "@docmind/core";
+import {
+  connectMongo,
+  createIngestionQueue,
+  createRedis,
+  createStorage,
+  disconnectMongo,
+} from "@docmind/core";
 import { createApp } from "./app.js";
 import { buildConfig, loadRootEnv } from "./config.js";
 import { createLogger } from "./lib/logger.js";
@@ -12,7 +18,17 @@ async function main(): Promise<void> {
   const redis = createRedis(config.redisUrl);
   redis.on("error", (err: Error) => logger.error({ err }, "redis error"));
 
-  const app = createApp({ config, logger, redis });
+  const storage = createStorage({
+    endpoint: config.s3.endpoint,
+    region: config.s3.region,
+    bucket: config.s3.bucket,
+    accessKey: config.s3.accessKey,
+    secretKey: config.s3.secretKey,
+  });
+  await storage.ensureBucket();
+  const queue = createIngestionQueue(config.redisUrl);
+
+  const app = createApp({ config, logger, redis, storage, queue });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, env: config.env }, "api listening");
   });
@@ -20,7 +36,10 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info({ signal }, "shutting down");
     server.close(() => {
-      void Promise.allSettled([disconnectMongo(), redis.quit()]).then(() => process.exit(0));
+      void Promise.allSettled([disconnectMongo(), redis.quit(), queue.close()]).then(() => {
+        storage.destroy();
+        process.exit(0);
+      });
     });
     setTimeout(() => process.exit(1), 10_000).unref();
   };

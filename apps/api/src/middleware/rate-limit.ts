@@ -13,6 +13,7 @@ export interface Limiter {
 export interface Limiters {
   authPerIp: Limiter;
   loginPerAccount: Limiter;
+  uploadPerUser: Limiter;
 }
 
 export function createLimiters(redis: RedisClient, config: Config, prefix = "dm:rl"): Limiters {
@@ -33,6 +34,7 @@ export function createLimiters(redis: RedisClient, config: Config, prefix = "dm:
   return {
     authPerIp: make("auth-ip", config.rateLimit.authPerIp),
     loginPerAccount: make("login-account", config.rateLimit.loginPerAccount),
+    uploadPerUser: make("upload-user", config.rateLimit.uploadPerUser),
   };
 }
 

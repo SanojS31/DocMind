@@ -27,6 +27,15 @@ const envSchema = z.object({
   REDIS_HOST: z.string().default("127.0.0.1"),
   REDIS_PORT: z.coerce.number().int().default(6379),
 
+  S3_ENDPOINT: z.string().default("http://127.0.0.1:9000"),
+  S3_REGION: z.string().default("us-east-1"),
+  S3_BUCKET: z.string().default("docmind-raw"),
+  S3_ACCESS_KEY: z.string().min(1, "is required"),
+  S3_SECRET_KEY: z.string().min(8, "must be at least 8 characters"),
+
+  MAX_UPLOAD_MB: z.coerce.number().positive().default(10),
+  MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(20),
+
   JWT_ACCESS_SECRET: z.string().min(32, "must be at least 32 characters"),
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
 });
@@ -51,7 +60,9 @@ export interface Config {
   refreshTtlSeconds: number;
   /** A refresh token reused within this window is rejected but does not revoke the whole login. */
   refreshReuseGraceSeconds: number;
-  rateLimit: { authPerIp: RateRule; loginPerAccount: RateRule };
+  s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
+  uploads: { maxBytes: number; maxDocsPerUser: number };
+  rateLimit: { authPerIp: RateRule; loginPerAccount: RateRule; uploadPerUser: RateRule };
 }
 
 export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -91,9 +102,21 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
     accessTtlSeconds: 15 * 60,
     refreshTtlSeconds: 7 * 24 * 60 * 60,
     refreshReuseGraceSeconds: 10,
+    s3: {
+      endpoint: e.S3_ENDPOINT,
+      region: e.S3_REGION,
+      bucket: e.S3_BUCKET,
+      accessKey: e.S3_ACCESS_KEY,
+      secretKey: e.S3_SECRET_KEY,
+    },
+    uploads: {
+      maxBytes: Math.floor(e.MAX_UPLOAD_MB * 1024 * 1024),
+      maxDocsPerUser: e.MAX_DOCS_PER_USER,
+    },
     rateLimit: {
       authPerIp: { points: 30, durationSeconds: 15 * 60, blockSeconds: 0 },
       loginPerAccount: { points: 8, durationSeconds: 15 * 60, blockSeconds: 15 * 60 },
+      uploadPerUser: { points: 20, durationSeconds: 60 * 60, blockSeconds: 0 },
     },
   };
 }

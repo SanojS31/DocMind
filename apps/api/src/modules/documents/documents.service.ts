@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import {
+  Document,
+  IngestionRun,
+  ingestionJobId,
+  newObjectId,
+  type IngestionQueue,
+  type Storage,
+} from "@docmind/core";
+import {
+  checkFileContent,
+  EXTENSION_TO_TYPE,
+  extensionOf,
+  isAcceptableMime,
+  MIME_BY_TYPE,
+} from "@docmind/parsers";
+import {
+  DOCUMENT_STATUS,
+  ERROR_CODES,
+  INGESTION_ERRORS,
+  INGESTION_RUN_STATUS,
+  isObjectId,
+  type PublicDocument,
+  type SourceType,
+} from "@docmind/shared";
+import type { Config } from "../../config.js";
+import { AppError } from "../../lib/errors.js";
+import type { Logger } from "../../lib/logger.js";
+import type { ParsedUpload } from "./upload.js";
+
+interface DocLike {
+  id: string;
+  fileName: string;
+  sourceType: SourceType;
+  sizeBytes: number;
+  status: PublicDocument["status"];
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  pageCount?: number | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export function toPublicDocument(doc: DocLike): PublicDocument {
+  return {
+    id: doc.id,
+    fileName: doc.fileName,
+    sourceType: doc.sourceType,
+    sizeBytes: doc.sizeBytes,
+    status: doc.status,
+    errorCode: doc.errorCode ?? null,
+    errorMessage: doc.errorMessage ?? null,
+    pageCount: doc.pageCount ?? null,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+const notFound = () => new AppError(404, ERROR_CODES.NOT_FOUND, "Document not found");
+
+function isDuplicateKeyError(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === 11000;
+}
+
+interface Deps {
+  config: Config;
+  storage: Storage;
+  queue: IngestionQueue;
+  logger: Logger;
+}
+
+export function createDocumentsService({ config, storage, queue, logger }: Deps) {
+  async function findOwned(userId: string, id: string) {
+    if (!isObjectId(id)) throw notFound();
+    const doc = await Document.findOne({ _id: id, userId });
+    if (!doc) throw notFound();
+    return doc;
+  }
+
+  /** Starts a new indexing attempt: bump the version, record the run, and put a job on the queue. */
+  async function enqueue(documentId: string, userId: string) {
+    const doc = await Document.findOneAndUpdate(
+      { _id: documentId, userId },
+      {
+        $inc: { ingestionVersion: 1 },
+        $set: { status: DOCUMENT_STATUS.QUEUED, errorCode: null, errorMessage: null },
+      },
+      { returnDocument: "after" },
+    );
+    if (!doc) throw notFound();
+    const version = doc.ingestionVersion;
+
+    try {
+      await IngestionRun.create({ documentId, userId, version });
+      await queue.add(
+        "ingest",
+        { documentId, userId, ingestionVersion: version },
+        { jobId: ingestionJobId(documentId, version) },
+      );
+    } catch (err) {
+      logger.error({ err, documentId }, "could not enqueue ingestion");
+      await IngestionRun.updateOne(
+        { documentId, version },
+        {
+          $set: {
+            status: INGESTION_RUN_STATUS.FAILED,
+            errorCode: "ENQUEUE_FAILED",
+            finishedAt: new Date(),
+          },
+        },
+      );
+      return Document.findByIdAndUpdate(
+        documentId,
+        {
+          $set: {
+            status: DOCUMENT_STATUS.FAILED,
+            errorCode: "ENQUEUE_FAILED",
+            errorMessage: INGESTION_ERRORS.ENQUEUE_FAILED,
+          },
+        },
+        { returnDocument: "after" },
+      );
+    }
+    return doc;
+  }
+
+  return {
+    async upload(
+      userId: string,
+      file: ParsedUpload,
+    ): Promise<{ document: PublicDocument; deduplicated: boolean }> {
+      const sourceType = EXTENSION_TO_TYPE[extensionOf(file.fileName)];
+      if (!sourceType || !isAcceptableMime(sourceType, file.mimeType)) {
+        throw new AppError(
+          415,
+          ERROR_CODES.UNSUPPORTED_FILE_TYPE,
+          "Only PDF, DOCX and TXT files are supported",
+        );
+      }
+      if (file.data.length === 0) {
+        throw new AppError(422, ERROR_CODES.FILE_INVALID, "The file is empty");
+      }
+      const content = checkFileContent(sourceType, file.data);
+      if (!content.ok) throw new AppError(422, ERROR_CODES.FILE_INVALID, content.reason);
+
+      const fileHash = createHash("sha256").update(file.data).digest("hex");
+      const existing = await Document.findOne({ userId, fileHash });
+      if (existing) return { document: toPublicDocument(existing), deduplicated: true };
+
+      if ((await Document.countDocuments({ userId })) >= config.uploads.maxDocsPerUser) {
+        throw new AppError(
+          409,
+          ERROR_CODES.QUOTA_EXCEEDED,
+          `You can keep up to ${config.uploads.maxDocsPerUser} documents. Delete one to upload another.`,
+        );
+      }
+
+      // Claim the hash first. If two identical uploads race, the unique index lets only one continue.
+      const id = newObjectId();
+      const storageKey = `users/${userId}/docs/${id}/original`;
+      let created;
+      try {
+        created = await Document.create({
+          _id: id,
+          userId,
+          fileName: file.fileName,
+          sourceType,
+          mimeType: MIME_BY_TYPE[sourceType],
+          sizeBytes: file.data.length,
+          fileHash,
+          storageKey,
+        });
+      } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          const winner = await Document.findOne({ userId, fileHash });
+          if (winner) return { document: toPublicDocument(winner), deduplicated: true };
+        }
+        throw err;
+      }
+
+      try {
+        await storage.put(storageKey, file.data, MIME_BY_TYPE[sourceType]);
+      } catch (err) {
+        logger.error({ err, documentId: id }, "could not store uploaded file");
+        await Document.deleteOne({ _id: id });
+        throw new AppError(
+          503,
+          ERROR_CODES.STORAGE_UNAVAILABLE,
+          "File storage is unavailable. Try again shortly.",
+        );
+      }
+
+      const queued = (await enqueue(created.id, userId)) ?? created;
+      return { document: toPublicDocument(queued), deduplicated: false };
+    },
+
+    async list(userId: string, options: { limit: number; cursor?: string }) {
+      const filter =
+        options.cursor && isObjectId(options.cursor)
+          ? { userId, _id: { $lt: options.cursor } }
+          : { userId };
+      const docs = await Document.find(filter)
+        .sort({ _id: -1 })
+        .limit(options.limit + 1);
+      const page = docs.slice(0, options.limit);
+      return {
+        documents: page.map(toPublicDocument),
+        nextCursor: docs.length > options.limit ? (page[page.length - 1]?.id ?? null) : null,
+      };
+    },
+
+    async get(userId: string, id: string): Promise<PublicDocument> {
+      return toPublicDocument(await findOwned(userId, id));
+    },
+
+    async retry(userId: string, id: string): Promise<PublicDocument> {
+      const doc = await findOwned(userId, id);
+      if (doc.status !== DOCUMENT_STATUS.FAILED && doc.status !== DOCUMENT_STATUS.UPLOADED) {
+        throw new AppError(
+          409,
+          ERROR_CODES.INVALID_STATE,
+          `A document in status ${doc.status} cannot be retried`,
+        );
+      }
+      const queued = (await enqueue(doc.id, userId)) ?? doc;
+      return toPublicDocument(queued);
+    },
+  };
+}
+
+export type DocumentsService = ReturnType<typeof createDocumentsService>;

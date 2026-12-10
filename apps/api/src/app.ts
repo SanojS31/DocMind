@@ -3,7 +3,7 @@ import cors from "cors";
 import express, { Router, type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
-import type { RedisClient } from "@docmind/core";
+import type { IngestionQueue, RedisClient, Storage } from "@docmind/core";
 import { API_PREFIX, CSRF_HEADER } from "@docmind/shared";
 import type { Config } from "./config.js";
 import type { Logger } from "./lib/logger.js";
@@ -13,16 +13,20 @@ import { createLimiters, type Limiters } from "./middleware/rate-limit.js";
 import { requestId } from "./middleware/request-id.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { createAuthService } from "./modules/auth/auth.service.js";
+import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
+import { createDocumentsService } from "./modules/documents/documents.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
 
 export interface AppDeps {
   config: Config;
   logger: Logger;
   redis: RedisClient;
+  storage: Storage;
+  queue: IngestionQueue;
   limiters?: Limiters;
 }
 
-export function createApp({ config, logger, redis, limiters }: AppDeps): Express {
+export function createApp({ config, logger, redis, storage, queue, limiters }: AppDeps): Express {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy);
@@ -48,14 +52,23 @@ export function createApp({ config, logger, redis, limiters }: AppDeps): Express
   app.use(cookieParser());
   app.use(originCheck(config.webOrigins));
 
+  const allLimiters = limiters ?? createLimiters(redis, config);
   const api = Router();
-  api.use(createHealthRouter(redis));
+  api.use(createHealthRouter({ redis, storage }));
   api.use(
     "/auth",
     createAuthRouter({
       config,
       service: createAuthService(config, logger),
-      limiters: limiters ?? createLimiters(redis, config),
+      limiters: allLimiters,
+    }),
+  );
+  api.use(
+    "/documents",
+    createDocumentsRouter({
+      config,
+      service: createDocumentsService({ config, storage, queue, logger }),
+      limiters: allLimiters,
     }),
   );
   app.use(API_PREFIX, api);

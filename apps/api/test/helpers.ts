@@ -3,20 +3,34 @@ import type { Express } from "express";
 import type { Response } from "supertest";
 import {
   connectMongo,
+  createIngestionQueue,
   createRedis,
+  createStorage,
   disconnectMongo,
   dropDatabase,
+  type IngestionQueue,
   type RedisClient,
+  type Storage,
 } from "@docmind/core";
 import { createApp } from "../src/app.js";
 import { buildConfig, loadRootEnv, type Config } from "../src/config.js";
 import { createLogger } from "../src/lib/logger.js";
 import { createLimiters } from "../src/middleware/rate-limit.js";
 
+type ConfigOverrides = Omit<Partial<Config>, "rateLimit"> & {
+  rateLimit?: Partial<Config["rateLimit"]>;
+};
+
 export interface TestInfra {
   config: Config;
   redis: RedisClient;
-  makeApp(label: string, overrides?: Partial<Config>): Express;
+  storage: Storage;
+  queue: IngestionQueue;
+  makeApp(
+    label: string,
+    overrides?: ConfigOverrides,
+    extra?: { storage?: Storage; queue?: IngestionQueue },
+  ): Express;
   close(): Promise<void>;
 }
 
@@ -50,20 +64,37 @@ export async function startTestInfra(): Promise<TestInfra> {
     throw new Error("Cannot reach Redis. Start the services first with: pnpm infra:up");
   }
 
+  const storage = createStorage(base.s3);
+  try {
+    await storage.ensureBucket();
+  } catch {
+    throw new Error("Cannot reach object storage. Start the services first with: pnpm infra:up");
+  }
+  // A private BullMQ prefix keeps test jobs away from any real worker running against the same Redis.
+  const queue = createIngestionQueue(base.redisUrl, { prefix: `bull-test-${runId}` });
+
   const logger = createLogger(base);
   return {
     config: base,
     redis,
-    makeApp(label, overrides = {}) {
-      const config = { ...base, ...overrides };
+    storage,
+    queue,
+    makeApp(label, overrides = {}, extra = {}) {
+      const { rateLimit, ...rest } = overrides;
+      const config: Config = { ...base, ...rest, rateLimit: { ...base.rateLimit, ...rateLimit } };
       return createApp({
         config,
         logger,
         redis,
+        storage: extra.storage ?? storage,
+        queue: extra.queue ?? queue,
         limiters: createLimiters(redis, config, `dm:test:${runId}:${label}`),
       });
     },
     async close() {
+      await queue.obliterate({ force: true }).catch(() => undefined);
+      await queue.close();
+      storage.destroy();
       await dropDatabase();
       await disconnectMongo();
       redis.disconnect();

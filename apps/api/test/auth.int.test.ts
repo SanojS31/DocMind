@@ -379,6 +379,9 @@ describe("browser protections and platform behaviour", () => {
     expect((await request(app).get("/api/v1/health")).body).toEqual({ status: "ok" });
     const ready = await request(app).get("/api/v1/ready");
     expect(ready.status).toBe(200);
-    expect(ready.body).toEqual({ status: "ready", checks: { mongo: "ok", redis: "ok" } });
+    expect(ready.body).toEqual({
+      status: "ready",
+      checks: { mongo: "ok", redis: "ok", storage: "ok" },
+    });
   });
 });

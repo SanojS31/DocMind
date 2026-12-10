@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1184.0",
+    "@docmind/shared": "workspace:*",
+    "bullmq": "6.7.12",
     "ioredis": "6.1.1",
     "mongoose": "9.13.1"
   }
