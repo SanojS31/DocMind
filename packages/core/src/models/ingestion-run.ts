@@ -13,6 +13,7 @@ const ingestionRunSchema = new Schema(
       default: INGESTION_RUN_STATUS.QUEUED,
       required: true,
     },
+    stage: { type: String, default: "QUEUED" },
     attempts: { type: Number, default: 0 },
     errorCode: { type: String, default: null },
     errorMessage: { type: String, default: null },

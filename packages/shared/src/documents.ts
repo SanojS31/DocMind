@@ -30,6 +30,7 @@ export const INGESTION_ERRORS = {
   ENCRYPTED_PDF: "This PDF is password-protected. Remove the password and upload it again.",
   CORRUPT_FILE: "This file is damaged or could not be read.",
   TOO_MANY_PAGES: "This document has more pages than the current limit.",
+  TEXT_TOO_LONG: "This document contains more text than the current limit.",
   EMPTY_DOCUMENT: "No readable text was found in this document.",
   INGESTION_FAILED: "Processing failed. Please try again later.",
 } as const;

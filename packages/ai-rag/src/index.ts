@@ -1,1 +1,1 @@
-export const name = "ai-rag";
+export * from "./chunker.js";

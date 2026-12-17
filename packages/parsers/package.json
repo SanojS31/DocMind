@@ -11,9 +11,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@docmind/shared": "workspace:*"
-  },
-  "devDependencies": {
-    "fflate": "0.7.5"
+    "@docmind/shared": "workspace:*",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "0.7.5",
+    "unpdf": "3.0.0"
   }
 }

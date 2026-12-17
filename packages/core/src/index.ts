@@ -6,3 +6,4 @@ export * from "./models/user.js";
 export * from "./models/refresh-token.js";
 export * from "./models/document.js";
 export * from "./models/ingestion-run.js";
+export * from "./models/document-chunk.js";

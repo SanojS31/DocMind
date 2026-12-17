@@ -1,0 +1,106 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+
+/** Loads the repository-level .env file if it exists. Variables already set in the environment win. */
+export function loadRootEnv(): void {
+  const file = path.resolve(import.meta.dirname, "../../../.env");
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+
+  MONGO_URL: z.string().optional(),
+  MONGO_ROOT_USER: z.string().optional(),
+  MONGO_ROOT_PASSWORD: z.string().optional(),
+  MONGO_HOST: z.string().default("127.0.0.1"),
+  MONGO_PORT: z.coerce.number().int().default(27018),
+  MONGO_DB: z.string().default("docmind"),
+
+  REDIS_URL: z.string().optional(),
+  REDIS_PASSWORD: z.string().optional(),
+  REDIS_HOST: z.string().default("127.0.0.1"),
+  REDIS_PORT: z.coerce.number().int().default(6379),
+
+  S3_ENDPOINT: z.string().default("http://127.0.0.1:9000"),
+  S3_REGION: z.string().default("us-east-1"),
+  S3_BUCKET: z.string().default("docmind-raw"),
+  S3_ACCESS_KEY: z.string().min(1, "is required"),
+  S3_SECRET_KEY: z.string().min(8, "must be at least 8 characters"),
+
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
+  QUEUE_PREFIX: z.string().optional(),
+  MAX_PDF_PAGES: z.coerce.number().int().positive().default(200),
+  MAX_TEXT_CHARS: z.coerce.number().int().positive().default(800_000),
+  CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).default(800),
+  CHUNK_OVERLAP_TOKENS: z.coerce.number().int().min(0).default(120),
+  CHUNK_MIN_TOKENS: z.coerce.number().int().min(0).default(250),
+});
+
+export interface WorkerConfig {
+  env: "development" | "test" | "production";
+  logLevel: string;
+  mongoUrl: string;
+  redisUrl: string;
+  queuePrefix?: string;
+  concurrency: number;
+  s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
+  limits: { maxPdfPages: number; maxTextChars: number; maxDocxXmlBytes: number };
+  chunk: { targetTokens: number; overlapTokens: number; minTokens: number };
+}
+
+export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const lines = parsed.error.issues.map(
+      (i) => `  - ${i.path.join(".") || "(env)"}: ${i.message}`,
+    );
+    throw new Error(`Invalid environment configuration:\n${lines.join("\n")}`);
+  }
+  const e = parsed.data;
+  if (e.CHUNK_OVERLAP_TOKENS >= e.CHUNK_TARGET_TOKENS) {
+    throw new Error(
+      "Invalid environment configuration:\n  - CHUNK_OVERLAP_TOKENS: must be smaller than CHUNK_TARGET_TOKENS",
+    );
+  }
+
+  const mongoUrl =
+    e.MONGO_URL ??
+    (e.MONGO_ROOT_USER && e.MONGO_ROOT_PASSWORD
+      ? `mongodb://${encodeURIComponent(e.MONGO_ROOT_USER)}:${encodeURIComponent(e.MONGO_ROOT_PASSWORD)}@${e.MONGO_HOST}:${e.MONGO_PORT}/${e.MONGO_DB}?authSource=admin`
+      : `mongodb://${e.MONGO_HOST}:${e.MONGO_PORT}/${e.MONGO_DB}`);
+
+  const redisUrl =
+    e.REDIS_URL ??
+    (e.REDIS_PASSWORD
+      ? `redis://:${encodeURIComponent(e.REDIS_PASSWORD)}@${e.REDIS_HOST}:${e.REDIS_PORT}`
+      : `redis://${e.REDIS_HOST}:${e.REDIS_PORT}`);
+
+  return {
+    env: e.NODE_ENV,
+    logLevel: e.LOG_LEVEL,
+    mongoUrl,
+    redisUrl,
+    queuePrefix: e.QUEUE_PREFIX,
+    concurrency: e.WORKER_CONCURRENCY,
+    s3: {
+      endpoint: e.S3_ENDPOINT,
+      region: e.S3_REGION,
+      bucket: e.S3_BUCKET,
+      accessKey: e.S3_ACCESS_KEY,
+      secretKey: e.S3_SECRET_KEY,
+    },
+    limits: {
+      maxPdfPages: e.MAX_PDF_PAGES,
+      maxTextChars: e.MAX_TEXT_CHARS,
+      maxDocxXmlBytes: 40 * 1024 * 1024,
+    },
+    chunk: {
+      targetTokens: e.CHUNK_TARGET_TOKENS,
+      overlapTokens: e.CHUNK_OVERLAP_TOKENS,
+      minTokens: e.CHUNK_MIN_TOKENS,
+    },
+  };
+}
