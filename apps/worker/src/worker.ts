@@ -1,27 +1,45 @@
 import { Worker } from "bullmq";
-import { redisConnectionOptions, type Storage } from "@docmind/core";
+import type { EmbeddingProvider } from "@docmind/ai-rag";
+import { redisConnectionOptions, type Storage, type VectorStore } from "@docmind/core";
 import { INGESTION_QUEUE, type IngestionJobData } from "@docmind/shared";
 import type { WorkerConfig } from "./config.js";
+import { createIndexer, type IndexResult } from "./indexer.js";
 import type { Logger } from "./logger.js";
 import { createProcessor, type IngestionResult } from "./processor.js";
+
+export type WorkerResult = IngestionResult | IndexResult;
 
 interface Deps {
   config: WorkerConfig;
   storage: Storage;
   logger: Logger;
+  /**
+   * Both are needed to index. Without them the worker stops after chunking, which is how the
+   * chunking tests run without an embedding service.
+   */
+  embedder?: EmbeddingProvider;
+  vectors?: VectorStore;
 }
 
-export function createIngestionWorker({ config, storage, logger }: Deps) {
+export function createIngestionWorker({ config, storage, logger, embedder, vectors }: Deps) {
   const processor = createProcessor({
     storage,
     logger,
     limits: config.limits,
     chunk: config.chunk,
   });
+  const indexer =
+    embedder && vectors
+      ? createIndexer({ embedder, vectors, logger, batchSize: config.embedding.batchSize })
+      : null;
 
-  const worker = new Worker<IngestionJobData, IngestionResult>(
+  const worker = new Worker<IngestionJobData, WorkerResult>(
     INGESTION_QUEUE,
-    (job) => processor(job),
+    async (job) => {
+      const chunked = await processor(job);
+      if (chunked.status !== "chunked" || !indexer) return chunked;
+      return indexer(job);
+    },
     {
       connection: redisConnectionOptions(config.redisUrl),
       prefix: config.queuePrefix,

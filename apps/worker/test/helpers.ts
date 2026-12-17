@@ -3,6 +3,7 @@ import {
   connectMongo,
   createIngestionQueue,
   createStorage,
+  createVectorStore,
   Document,
   disconnectMongo,
   dropDatabase,
@@ -11,6 +12,7 @@ import {
   newObjectId,
   type IngestionQueue,
   type Storage,
+  type VectorStore,
 } from "@docmind/core";
 import { DOCUMENT_STATUS, type IngestionJobData, type SourceType } from "@docmind/shared";
 import { buildWorkerConfig, loadRootEnv, type WorkerConfig } from "../src/config.js";
@@ -21,11 +23,12 @@ export interface WorkerTestInfra {
   config: WorkerConfig;
   storage: Storage;
   queue: IngestionQueue;
+  vectors: VectorStore;
   logger: Logger;
   close(): Promise<void>;
 }
 
-/** Real MongoDB, Redis and object storage from `pnpm infra:up`, with a private database and queue prefix. */
+/** Real MongoDB, Redis, Qdrant and object storage from `pnpm infra:up`, each with a private database, prefix or collection. */
 export async function startWorkerTestInfra(): Promise<WorkerTestInfra> {
   loadRootEnv();
   const runId = randomBytes(4).toString("hex");
@@ -36,6 +39,7 @@ export async function startWorkerTestInfra(): Promise<WorkerTestInfra> {
     MONGO_URL: undefined,
     MONGO_DB: `docmind_wtest_${runId}`,
     QUEUE_PREFIX: `bull-wtest-${runId}`,
+    QDRANT_COLLECTION_PREFIX: `docmind_wtest_${runId}`,
   });
 
   try {
@@ -49,17 +53,30 @@ export async function startWorkerTestInfra(): Promise<WorkerTestInfra> {
   } catch {
     throw new Error("Cannot reach object storage. Start the services first with: pnpm infra:up");
   }
+  const vectors = createVectorStore({
+    url: config.qdrant.url,
+    apiKey: config.qdrant.apiKey,
+    collection: config.qdrant.collection,
+    dimensions: config.embedding.dimensions,
+  });
+  try {
+    await vectors.ensureCollection();
+  } catch {
+    throw new Error("Cannot reach Qdrant. Start the services first with: pnpm infra:up");
+  }
   const queue = createIngestionQueue(config.redisUrl, { prefix: config.queuePrefix });
   return {
     config,
     storage,
     queue,
+    vectors,
     logger: createLogger(config),
     async close() {
       const docs = await Document.find({});
       await Promise.allSettled(docs.map((d) => storage.delete(d.storageKey)));
       await queue.obliterate({ force: true }).catch(() => undefined);
       await queue.close();
+      await vectors.dropCollection().catch(() => undefined);
       storage.destroy();
       await dropDatabase();
       await disconnectMongo();

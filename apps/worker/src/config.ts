@@ -1,12 +1,19 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { vectorCollectionName } from "@docmind/core";
 
 /** Loads the repository-level .env file if it exists. Variables already set in the environment win. */
 export function loadRootEnv(): void {
   const file = path.resolve(import.meta.dirname, "../../../.env");
   if (existsSync(file)) process.loadEnvFile(file);
 }
+
+// An empty value in .env (for example `GEMINI_API_KEY=`) means "not set".
+const optionalText = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined));
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -30,6 +37,15 @@ const envSchema = z.object({
   S3_ACCESS_KEY: z.string().min(1, "is required"),
   S3_SECRET_KEY: z.string().min(8, "must be at least 8 characters"),
 
+  QDRANT_URL: z.string().default("http://127.0.0.1:6333"),
+  QDRANT_API_KEY: z.string().min(1, "is required"),
+  QDRANT_COLLECTION_PREFIX: z.string().min(1).default("docmind"),
+
+  GEMINI_API_KEY: optionalText,
+  EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().min(64).max(3072).default(768),
+  EMBED_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(16),
+
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
   QUEUE_PREFIX: z.string().optional(),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(200),
@@ -49,6 +65,9 @@ export interface WorkerConfig {
   s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
   limits: { maxPdfPages: number; maxTextChars: number; maxDocxXmlBytes: number };
   chunk: { targetTokens: number; overlapTokens: number; minTokens: number };
+  /** The API key is optional here so tests can run without one; the worker process itself requires it. */
+  embedding: { apiKey?: string; model: string; dimensions: number; batchSize: number };
+  qdrant: { url: string; apiKey: string; collection: string };
 }
 
 export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -101,6 +120,21 @@ export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
       targetTokens: e.CHUNK_TARGET_TOKENS,
       overlapTokens: e.CHUNK_OVERLAP_TOKENS,
       minTokens: e.CHUNK_MIN_TOKENS,
+    },
+    embedding: {
+      ...(e.GEMINI_API_KEY ? { apiKey: e.GEMINI_API_KEY } : {}),
+      model: e.EMBEDDING_MODEL,
+      dimensions: e.EMBEDDING_DIMENSIONS,
+      batchSize: e.EMBED_BATCH_SIZE,
+    },
+    qdrant: {
+      url: e.QDRANT_URL,
+      apiKey: e.QDRANT_API_KEY,
+      collection: vectorCollectionName(
+        e.QDRANT_COLLECTION_PREFIX,
+        e.EMBEDDING_MODEL,
+        e.EMBEDDING_DIMENSIONS,
+      ),
     },
   };
 }

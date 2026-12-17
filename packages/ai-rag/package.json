@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@docmind/shared": "workspace:*"
+    "@docmind/shared": "workspace:*",
+    "@google/genai": "3.10.0"
   }
 }
