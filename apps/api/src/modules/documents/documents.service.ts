@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   Document,
   IngestionRun,
+  cleanupJobId,
   ingestionJobId,
   newObjectId,
+  type CleanupQueue,
   type IngestionQueue,
   type Storage,
 } from "@docmind/core";
@@ -66,10 +68,11 @@ interface Deps {
   config: Config;
   storage: Storage;
   queue: IngestionQueue;
+  cleanupQueue: CleanupQueue;
   logger: Logger;
 }
 
-export function createDocumentsService({ config, storage, queue, logger }: Deps) {
+export function createDocumentsService({ config, storage, queue, cleanupQueue, logger }: Deps) {
   async function findOwned(userId: string, id: string) {
     if (!isObjectId(id)) throw notFound();
     const doc = await Document.findOne({ _id: id, userId });
@@ -211,6 +214,28 @@ export function createDocumentsService({ config, storage, queue, logger }: Deps)
 
     async get(userId: string, id: string): Promise<PublicDocument> {
       return toPublicDocument(await findOwned(userId, id));
+    },
+
+    async delete(userId: string, id: string): Promise<PublicDocument> {
+      const doc = await findOwned(userId, id);
+      if (doc.status === DOCUMENT_STATUS.DELETING || doc.status === DOCUMENT_STATUS.DELETED) {
+        throw new AppError(409, ERROR_CODES.INVALID_STATE, "Document is already being deleted");
+      }
+      const previousStatus = doc.status;
+      await Document.updateOne({ _id: id, userId }, { $set: { status: DOCUMENT_STATUS.DELETING } });
+      try {
+        await cleanupQueue.add(
+          "cleanup",
+          { documentId: id, userId, storageKey: doc.storageKey },
+          { jobId: cleanupJobId(id) },
+        );
+      } catch (err) {
+        logger.error({ err, documentId: id }, "could not enqueue cleanup");
+        await Document.updateOne({ _id: id, userId }, { $set: { status: previousStatus } });
+        throw err;
+      }
+      const updated = await Document.findOne({ _id: id, userId });
+      return toPublicDocument(updated ?? doc);
     },
 
     async retry(userId: string, id: string): Promise<PublicDocument> {

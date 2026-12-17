@@ -39,6 +39,14 @@ export type IngestionErrorCode = keyof typeof INGESTION_ERRORS;
 
 export const INGESTION_QUEUE = "doc-ingestion";
 
+export const CLEANUP_QUEUE = "doc-cleanup";
+
+export interface CleanupJobData {
+  documentId: string;
+  userId: string;
+  storageKey: string;
+}
+
 export interface IngestionJobData {
   documentId: string;
   userId: string;

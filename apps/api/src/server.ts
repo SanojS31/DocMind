@@ -1,5 +1,6 @@
 import {
   connectMongo,
+  createCleanupQueue,
   createIngestionQueue,
   createRedis,
   createStorage,
@@ -27,8 +28,9 @@ async function main(): Promise<void> {
   });
   await storage.ensureBucket();
   const queue = createIngestionQueue(config.redisUrl);
+  const cleanupQueue = createCleanupQueue(config.redisUrl);
 
-  const app = createApp({ config, logger, redis, storage, queue });
+  const app = createApp({ config, logger, redis, storage, queue, cleanupQueue });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, env: config.env }, "api listening");
   });
@@ -36,7 +38,12 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info({ signal }, "shutting down");
     server.close(() => {
-      void Promise.allSettled([disconnectMongo(), redis.quit(), queue.close()]).then(() => {
+      void Promise.allSettled([
+        disconnectMongo(),
+        redis.quit(),
+        queue.close(),
+        cleanupQueue.close(),
+      ]).then(() => {
         storage.destroy();
         process.exit(0);
       });

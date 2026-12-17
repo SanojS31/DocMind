@@ -363,3 +363,52 @@ describe("reading and ownership", () => {
     expect(retry.body.error.code).toBe("INVALID_STATE");
   });
 });
+
+describe("DELETE /:id", () => {
+  it("returns 404 for a non-existent document", async () => {
+    const session = await signUp("del404");
+    const res = await request(app)
+      .delete(`${DOCS}/000000000000000000000000`)
+      .set(authed(session))
+      .set("x-csrf-token", session.csrf);
+    expect(res.status).toBe(404);
+  });
+
+  it("marks the document as DELETING and enqueues a cleanup job", async () => {
+    const session = await signUp("delmark");
+    const created = await upload(app, session, txt(), "del.txt");
+    const id = created.body.document.id as string;
+    const res = await request(app)
+      .delete(`${DOCS}/${id}`)
+      .set(authed(session))
+      .set("x-csrf-token", session.csrf);
+    expect(res.status).toBe(200);
+    expect(res.body.document.status).toBe("DELETING");
+
+    const doc = await Document.findById(id);
+    expect(doc?.status).toBe("DELETING");
+  });
+
+  it("returns 409 when re-deleting a document already being deleted", async () => {
+    const session = await signUp("del409");
+    const created = await upload(app, session, txt(), "del2.txt");
+    const id = created.body.document.id as string;
+    const first = await request(app)
+      .delete(`${DOCS}/${id}`)
+      .set(authed(session))
+      .set("x-csrf-token", session.csrf);
+    expect(first.status).toBe(200);
+
+    const second = await request(app)
+      .delete(`${DOCS}/${id}`)
+      .set(authed(session))
+      .set("x-csrf-token", session.csrf);
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe("INVALID_STATE");
+  });
+
+  it("requires authentication", async () => {
+    const res = await request(app).delete(`${DOCS}/000000000000000000000000`);
+    expect(res.status).toBe(401);
+  });
+});

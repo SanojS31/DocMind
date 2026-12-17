@@ -67,5 +67,10 @@ export function createDocumentsRouter({ config, service, limiters }: Deps): Rout
     res.status(202).json({ document: await service.retry(userIdOf(req), String(req.params.id)) });
   });
 
+  router.delete("/:id", requireCsrf(), async (req, res) => {
+    const doc = await service.delete(userIdOf(req), String(req.params.id));
+    res.json({ document: doc });
+  });
+
   return router;
 }

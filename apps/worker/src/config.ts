@@ -48,6 +48,8 @@ const envSchema = z.object({
 
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
   QUEUE_PREFIX: z.string().optional(),
+  JANITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(60_000),
+  JANITOR_STALE_AFTER_MS: z.coerce.number().int().min(30_000).default(600_000),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(200),
   MAX_TEXT_CHARS: z.coerce.number().int().positive().default(800_000),
   CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).default(800),
@@ -68,6 +70,7 @@ export interface WorkerConfig {
   /** The API key is optional here so tests can run without one; the worker process itself requires it. */
   embedding: { apiKey?: string; model: string; dimensions: number; batchSize: number };
   qdrant: { url: string; apiKey: string; collection: string };
+  janitor: { intervalMs: number; staleAfterMs: number };
 }
 
 export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -135,6 +138,10 @@ export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
         e.EMBEDDING_MODEL,
         e.EMBEDDING_DIMENSIONS,
       ),
+    },
+    janitor: {
+      intervalMs: e.JANITOR_INTERVAL_MS,
+      staleAfterMs: e.JANITOR_STALE_AFTER_MS,
     },
   };
 }

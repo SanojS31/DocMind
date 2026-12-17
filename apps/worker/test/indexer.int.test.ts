@@ -4,9 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EmbeddingError, type EmbeddingProvider } from "@docmind/ai-rag";
 import { Document, DocumentChunk, IngestionRun, newObjectId } from "@docmind/core";
 import { DOCUMENT_STATUS, INGESTION_RUN_STATUS } from "@docmind/shared";
+import { createCleaner } from "../src/cleaner.js";
 import { createIndexer } from "../src/indexer.js";
 import { createProcessor } from "../src/processor.js";
 import { createIngestionWorker } from "../src/worker.js";
+import type { CleanupJobData } from "@docmind/shared";
 import {
   fakeJob,
   ingestionJobId,
@@ -297,5 +299,35 @@ describe("worker with indexing", () => {
     } finally {
       await worker.close();
     }
+  });
+});
+
+describe("cleaner", () => {
+  it("removes vectors, chunks, runs and the document record", async () => {
+    const seeded = await chunked();
+    const { embedder } = makeEmbedder();
+    await indexerWith(embedder)(fakeJob(seeded.data));
+    expect(await infra.vectors.countVersion(seeded.userId, seeded.documentId, 1)).toBeGreaterThan(
+      0,
+    );
+
+    const doc = await Document.findById(seeded.documentId);
+    const cleaner = createCleaner({
+      vectors: infra.vectors,
+      storage: infra.storage,
+      logger: infra.logger,
+    });
+    const jobData: CleanupJobData = {
+      documentId: seeded.documentId,
+      userId: seeded.userId,
+      storageKey: doc!.storageKey,
+    };
+    const result = await cleaner({ data: jobData });
+    expect(result).toEqual({ status: "cleaned" });
+
+    expect(await Document.findById(seeded.documentId)).toBeNull();
+    expect(await DocumentChunk.countDocuments({ documentId: seeded.documentId })).toBe(0);
+    expect(await IngestionRun.countDocuments({ documentId: seeded.documentId })).toBe(0);
+    expect(await infra.vectors.countVersion(seeded.userId, seeded.documentId, 1)).toBe(0);
   });
 });

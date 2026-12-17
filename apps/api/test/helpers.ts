@@ -3,11 +3,13 @@ import type { Express } from "express";
 import type { Response } from "supertest";
 import {
   connectMongo,
+  createCleanupQueue,
   createIngestionQueue,
   createRedis,
   createStorage,
   disconnectMongo,
   dropDatabase,
+  type CleanupQueue,
   type IngestionQueue,
   type RedisClient,
   type Storage,
@@ -26,10 +28,11 @@ export interface TestInfra {
   redis: RedisClient;
   storage: Storage;
   queue: IngestionQueue;
+  cleanupQueue: CleanupQueue;
   makeApp(
     label: string,
     overrides?: ConfigOverrides,
-    extra?: { storage?: Storage; queue?: IngestionQueue },
+    extra?: { storage?: Storage; queue?: IngestionQueue; cleanupQueue?: CleanupQueue },
   ): Express;
   close(): Promise<void>;
 }
@@ -71,7 +74,9 @@ export async function startTestInfra(): Promise<TestInfra> {
     throw new Error("Cannot reach object storage. Start the services first with: pnpm infra:up");
   }
   // A private BullMQ prefix keeps test jobs away from any real worker running against the same Redis.
-  const queue = createIngestionQueue(base.redisUrl, { prefix: `bull-test-${runId}` });
+  const queuePrefix = `bull-test-${runId}`;
+  const queue = createIngestionQueue(base.redisUrl, { prefix: queuePrefix });
+  const cleanupQueue = createCleanupQueue(base.redisUrl, { prefix: queuePrefix });
 
   const logger = createLogger(base);
   return {
@@ -79,6 +84,7 @@ export async function startTestInfra(): Promise<TestInfra> {
     redis,
     storage,
     queue,
+    cleanupQueue,
     makeApp(label, overrides = {}, extra = {}) {
       const { rateLimit, ...rest } = overrides;
       const config: Config = { ...base, ...rest, rateLimit: { ...base.rateLimit, ...rateLimit } };
@@ -88,12 +94,15 @@ export async function startTestInfra(): Promise<TestInfra> {
         redis,
         storage: extra.storage ?? storage,
         queue: extra.queue ?? queue,
+        cleanupQueue: extra.cleanupQueue ?? cleanupQueue,
         limiters: createLimiters(redis, config, `dm:test:${runId}:${label}`),
       });
     },
     async close() {
       await queue.obliterate({ force: true }).catch(() => undefined);
       await queue.close();
+      await cleanupQueue.obliterate({ force: true }).catch(() => undefined);
+      await cleanupQueue.close();
       storage.destroy();
       await dropDatabase();
       await disconnectMongo();

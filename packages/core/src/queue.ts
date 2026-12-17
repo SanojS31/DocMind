@@ -1,5 +1,10 @@
 import { Queue, type ConnectionOptions } from "bullmq";
-import { INGESTION_QUEUE, type IngestionJobData } from "@docmind/shared";
+import {
+  CLEANUP_QUEUE,
+  INGESTION_QUEUE,
+  type CleanupJobData,
+  type IngestionJobData,
+} from "@docmind/shared";
 
 /** BullMQ manages its own Redis connections, so give it plain options instead of a client. */
 export function redisConnectionOptions(url: string): ConnectionOptions {
@@ -35,4 +40,28 @@ export function createIngestionQueue(
 /** Deterministic job id, so enqueueing the same attempt twice cannot create two jobs. */
 export function ingestionJobId(documentId: string, version: number): string {
   return `${documentId}_v${version}`;
+}
+
+export type CleanupQueue = Queue<CleanupJobData>;
+
+export function createCleanupQueue(
+  redisUrl: string,
+  options: { prefix?: string } = {},
+): CleanupQueue {
+  const queue = new Queue<CleanupJobData>(CLEANUP_QUEUE, {
+    connection: redisConnectionOptions(redisUrl),
+    prefix: options.prefix,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: "exponential", delay: 3000 },
+      removeOnComplete: { age: 3600, count: 500 },
+      removeOnFail: { age: 7 * 24 * 3600 },
+    },
+  });
+  queue.on("error", () => undefined);
+  return queue;
+}
+
+export function cleanupJobId(documentId: string): string {
+  return `cleanup_${documentId}`;
 }

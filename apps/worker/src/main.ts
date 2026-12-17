@@ -1,6 +1,17 @@
+import { Worker } from "bullmq";
 import { createGeminiEmbedder } from "@docmind/ai-rag";
-import { connectMongo, createStorage, createVectorStore, disconnectMongo } from "@docmind/core";
+import {
+  connectMongo,
+  createIngestionQueue,
+  createStorage,
+  createVectorStore,
+  disconnectMongo,
+  redisConnectionOptions,
+} from "@docmind/core";
+import { CLEANUP_QUEUE, type CleanupJobData } from "@docmind/shared";
+import { createCleaner } from "./cleaner.js";
 import { buildWorkerConfig, loadRootEnv } from "./config.js";
+import { createJanitor } from "./janitor.js";
 import { createLogger } from "./logger.js";
 import { createIngestionWorker } from "./worker.js";
 
@@ -29,6 +40,26 @@ async function main(): Promise<void> {
   const embedder = createGeminiEmbedder({ apiKey, model, dimensions, batchSize });
 
   const worker = createIngestionWorker({ config, storage, logger, embedder, vectors });
+
+  const cleaner = createCleaner({ vectors, storage, logger });
+  const cleanupWorker = new Worker<CleanupJobData>(CLEANUP_QUEUE, async (job) => cleaner(job), {
+    connection: redisConnectionOptions(config.redisUrl),
+    prefix: config.queuePrefix,
+    concurrency: 1,
+  });
+  cleanupWorker.on("failed", (job, err) => {
+    logger.warn({ jobId: job?.id, error: err.message }, "cleanup job failed");
+  });
+  cleanupWorker.on("error", (err) => logger.error({ err }, "cleanup worker error"));
+
+  const ingestionQueue = createIngestionQueue(config.redisUrl, { prefix: config.queuePrefix });
+  const janitor = createJanitor({
+    queue: ingestionQueue,
+    logger,
+    staleAfterMs: config.janitor.staleAfterMs,
+  });
+  const janitorInterval = setInterval(() => void janitor(), config.janitor.intervalMs);
+
   logger.info(
     { concurrency: config.concurrency, model, dimensions, collection: vectors.collection },
     "worker started",
@@ -36,9 +67,8 @@ async function main(): Promise<void> {
 
   const shutdown = (signal: string) => {
     logger.info({ signal }, "shutting down");
-    // Lets running jobs finish; anything unfinished is recovered by BullMQ's stalled-job check.
-    void worker
-      .close()
+    clearInterval(janitorInterval);
+    void Promise.allSettled([worker.close(), cleanupWorker.close(), ingestionQueue.close()])
       .then(() => Promise.allSettled([disconnectMongo()]))
       .then(() => {
         storage.destroy();

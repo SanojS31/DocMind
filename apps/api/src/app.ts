@@ -3,7 +3,7 @@ import cors from "cors";
 import express, { Router, type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
-import type { IngestionQueue, RedisClient, Storage } from "@docmind/core";
+import type { CleanupQueue, IngestionQueue, RedisClient, Storage } from "@docmind/core";
 import { API_PREFIX, CSRF_HEADER } from "@docmind/shared";
 import type { Config } from "./config.js";
 import type { Logger } from "./lib/logger.js";
@@ -23,10 +23,19 @@ export interface AppDeps {
   redis: RedisClient;
   storage: Storage;
   queue: IngestionQueue;
+  cleanupQueue: CleanupQueue;
   limiters?: Limiters;
 }
 
-export function createApp({ config, logger, redis, storage, queue, limiters }: AppDeps): Express {
+export function createApp({
+  config,
+  logger,
+  redis,
+  storage,
+  queue,
+  cleanupQueue,
+  limiters,
+}: AppDeps): Express {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy);
@@ -67,7 +76,7 @@ export function createApp({ config, logger, redis, storage, queue, limiters }: A
     "/documents",
     createDocumentsRouter({
       config,
-      service: createDocumentsService({ config, storage, queue, logger }),
+      service: createDocumentsService({ config, storage, queue, cleanupQueue, logger }),
       limiters: allLimiters,
     }),
   );
