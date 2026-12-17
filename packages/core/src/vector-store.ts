@@ -22,6 +22,19 @@ export interface VectorPoint {
   payload: ChunkPayload;
 }
 
+export interface SearchResult {
+  id: string;
+  score: number;
+  payload: Record<string, unknown>;
+}
+
+export interface SearchOptions {
+  userId: string;
+  documentId?: string;
+  ingestionVersion?: number;
+  topK?: number;
+}
+
 export interface VectorStoreOptions {
   url: string;
   apiKey: string;
@@ -43,6 +56,7 @@ export interface VectorStore {
   /** Removes every version of a document except the one to keep. */
   deleteOtherVersions(userId: string, documentId: string, keepVersion: number): Promise<void>;
   deleteDocument(userId: string, documentId: string): Promise<void>;
+  search(vector: number[], options: SearchOptions): Promise<SearchResult[]>;
   ping(): Promise<boolean>;
   /** Removes the whole collection. For tests and maintenance only. */
   dropCollection(): Promise<void>;
@@ -183,6 +197,29 @@ export function createVectorStore(options: VectorStoreOptions): VectorStore {
         wait: true,
         filter: { must: ownedBy(userId, documentId) },
       });
+    },
+
+    async search(vector, options) {
+      const must: { key: string; match: { value: string | number } }[] = [
+        match("userId", options.userId),
+      ];
+      if (options.documentId) must.push(match("documentId", options.documentId));
+      if (options.ingestionVersion !== undefined)
+        must.push(match("ingestionVersion", options.ingestionVersion));
+
+      const { points } = await client.query(collection, {
+        query: vector,
+        limit: options.topK ?? 5,
+        with_payload: true,
+        filter: { must },
+        score_threshold: 0.0,
+      });
+
+      return points.map((p) => ({
+        id: String(p.id),
+        score: p.score,
+        payload: (p.payload ?? {}) as Record<string, unknown>,
+      }));
     },
 
     async ping() {

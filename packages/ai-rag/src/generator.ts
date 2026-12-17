@@ -1,0 +1,80 @@
+import { GoogleGenAI } from "@google/genai";
+import { buildContextBlock, buildSystemPrompt } from "./prompt.js";
+import type { RetrievedChunk } from "./retriever.js";
+
+export interface GeneratorOptions {
+  apiKey: string;
+  model?: string;
+}
+
+export interface SourceReference {
+  index: number;
+  chunkId: string;
+  chunkIndex: number;
+  pageStart: number;
+  pageEnd: number;
+  sectionTitle?: string;
+  score: number;
+}
+
+export type ChatEvent =
+  | { type: "chunk"; text: string }
+  | { type: "sources"; sources: SourceReference[] }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
+export interface Generator {
+  generate(question: string, chunks: RetrievedChunk[]): AsyncGenerator<ChatEvent, void, unknown>;
+}
+
+export function createGenerator(options: GeneratorOptions): Generator {
+  const client = new GoogleGenAI({ apiKey: options.apiKey });
+  const model = options.model ?? "gemini-2.0-flash";
+
+  return {
+    async *generate(question, chunks) {
+      try {
+        const contextBlock = buildContextBlock(
+          chunks.map((c, i) => ({
+            index: i + 1,
+            text: c.text,
+            pageStart: c.pageStart,
+            pageEnd: c.pageEnd,
+            sectionTitle: c.sectionTitle,
+          })),
+        );
+
+        const userMessage = `CONTEXT:\n${contextBlock}\n\nQUESTION: ${question}`;
+
+        const stream = await client.models.generateContentStream({
+          model,
+          config: { systemInstruction: buildSystemPrompt() },
+          contents: userMessage,
+        });
+
+        for await (const chunk of stream) {
+          const text = chunk.text;
+          if (text) {
+            yield { type: "chunk", text };
+          }
+        }
+
+        const sources: SourceReference[] = chunks.map((c, i) => ({
+          index: i + 1,
+          chunkId: c.chunkId,
+          chunkIndex: c.chunkIndex,
+          pageStart: c.pageStart,
+          pageEnd: c.pageEnd,
+          ...(c.sectionTitle ? { sectionTitle: c.sectionTitle } : {}),
+          score: c.score,
+        }));
+
+        yield { type: "sources", sources };
+        yield { type: "done" };
+      } catch {
+        yield { type: "error", message: "Failed to generate answer" };
+        yield { type: "done" };
+      }
+    },
+  };
+}

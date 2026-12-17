@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { vectorCollectionName } from "@docmind/core";
 
 /** Loads the repository-level .env file if it exists. Variables already set in the environment win. */
 export function loadRootEnv(): void {
@@ -38,6 +39,14 @@ const envSchema = z.object({
 
   JWT_ACCESS_SECRET: z.string().min(32, "must be at least 32 characters"),
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+
+  GEMINI_API_KEY: z.string().min(1).optional(),
+  QDRANT_URL: z.string().default("http://127.0.0.1:6333"),
+  QDRANT_API_KEY: z.string().optional(),
+  QDRANT_COLLECTION_PREFIX: z.string().default("docmind"),
+  GEMINI_EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
+  GEMINI_EMBEDDING_DIMS: z.coerce.number().int().default(768),
+  GEMINI_CHAT_MODEL: z.string().default("gemini-2.0-flash"),
 });
 
 export interface RateRule {
@@ -63,6 +72,13 @@ export interface Config {
   s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
   uploads: { maxBytes: number; maxDocsPerUser: number };
   rateLimit: { authPerIp: RateRule; loginPerAccount: RateRule; uploadPerUser: RateRule };
+  gemini: {
+    apiKey?: string;
+    embeddingModel: string;
+    embeddingDimensions: number;
+    chatModel: string;
+  };
+  qdrant: { url: string; apiKey?: string; collection: string };
 }
 
 export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -117,6 +133,21 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
       authPerIp: { points: 30, durationSeconds: 15 * 60, blockSeconds: 0 },
       loginPerAccount: { points: 8, durationSeconds: 15 * 60, blockSeconds: 15 * 60 },
       uploadPerUser: { points: 20, durationSeconds: 60 * 60, blockSeconds: 0 },
+    },
+    gemini: {
+      apiKey: e.GEMINI_API_KEY,
+      embeddingModel: e.GEMINI_EMBEDDING_MODEL,
+      embeddingDimensions: e.GEMINI_EMBEDDING_DIMS,
+      chatModel: e.GEMINI_CHAT_MODEL,
+    },
+    qdrant: {
+      url: e.QDRANT_URL,
+      apiKey: e.QDRANT_API_KEY,
+      collection: vectorCollectionName(
+        e.QDRANT_COLLECTION_PREFIX,
+        e.GEMINI_EMBEDDING_MODEL,
+        e.GEMINI_EMBEDDING_DIMS,
+      ),
     },
   };
 }

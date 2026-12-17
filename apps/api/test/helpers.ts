@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Express } from "express";
 import type { Response } from "supertest";
+import type { Generator, Retriever } from "@docmind/ai-rag";
 import {
   connectMongo,
   createCleanupQueue,
@@ -32,7 +33,13 @@ export interface TestInfra {
   makeApp(
     label: string,
     overrides?: ConfigOverrides,
-    extra?: { storage?: Storage; queue?: IngestionQueue; cleanupQueue?: CleanupQueue },
+    extra?: {
+      storage?: Storage;
+      queue?: IngestionQueue;
+      cleanupQueue?: CleanupQueue;
+      retriever?: Retriever;
+      generator?: Generator;
+    },
   ): Express;
   close(): Promise<void>;
 }
@@ -95,6 +102,8 @@ export async function startTestInfra(): Promise<TestInfra> {
         storage: extra.storage ?? storage,
         queue: extra.queue ?? queue,
         cleanupQueue: extra.cleanupQueue ?? cleanupQueue,
+        retriever: extra.retriever,
+        generator: extra.generator,
         limiters: createLimiters(redis, config, `dm:test:${runId}:${label}`),
       });
     },

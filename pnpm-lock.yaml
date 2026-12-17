@@ -209,6 +209,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@docmind/ai-rag':
+        specifier: workspace:*
+        version: link:../../packages/ai-rag
       '@docmind/core':
         specifier: workspace:*
         version: link:../../packages/core

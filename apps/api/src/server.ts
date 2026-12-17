@@ -4,6 +4,7 @@ import {
   createIngestionQueue,
   createRedis,
   createStorage,
+  createVectorStore,
   disconnectMongo,
 } from "@docmind/core";
 import { createApp } from "./app.js";
@@ -29,8 +30,14 @@ async function main(): Promise<void> {
   await storage.ensureBucket();
   const queue = createIngestionQueue(config.redisUrl);
   const cleanupQueue = createCleanupQueue(config.redisUrl);
+  const vectors = createVectorStore({
+    url: config.qdrant.url,
+    apiKey: config.qdrant.apiKey ?? "",
+    collection: config.qdrant.collection,
+    dimensions: config.gemini.embeddingDimensions,
+  });
 
-  const app = createApp({ config, logger, redis, storage, queue, cleanupQueue });
+  const app = createApp({ config, logger, redis, storage, queue, cleanupQueue, vectors });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, env: config.env }, "api listening");
   });

@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@docmind/ai-rag": "workspace:*",
     "@docmind/core": "workspace:*",
     "@docmind/parsers": "workspace:*",
     "@docmind/shared": "workspace:*",

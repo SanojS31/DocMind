@@ -3,7 +3,22 @@ import cors from "cors";
 import express, { Router, type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
-import type { CleanupQueue, IngestionQueue, RedisClient, Storage } from "@docmind/core";
+import {
+  createGeminiEmbedder,
+  createGenerator,
+  createRetriever,
+  type Generator,
+  type Retriever,
+} from "@docmind/ai-rag";
+import {
+  Document,
+  DocumentChunk,
+  type CleanupQueue,
+  type IngestionQueue,
+  type RedisClient,
+  type Storage,
+  type VectorStore,
+} from "@docmind/core";
 import { API_PREFIX, CSRF_HEADER } from "@docmind/shared";
 import type { Config } from "./config.js";
 import type { Logger } from "./lib/logger.js";
@@ -13,6 +28,7 @@ import { createLimiters, type Limiters } from "./middleware/rate-limit.js";
 import { requestId } from "./middleware/request-id.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { createAuthService } from "./modules/auth/auth.service.js";
+import { createChatRouter } from "./modules/chat/chat.routes.js";
 import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
 import { createDocumentsService } from "./modules/documents/documents.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
@@ -24,6 +40,9 @@ export interface AppDeps {
   storage: Storage;
   queue: IngestionQueue;
   cleanupQueue: CleanupQueue;
+  vectors?: VectorStore;
+  retriever?: Retriever;
+  generator?: Generator;
   limiters?: Limiters;
 }
 
@@ -34,6 +53,9 @@ export function createApp({
   storage,
   queue,
   cleanupQueue,
+  vectors,
+  retriever,
+  generator,
   limiters,
 }: AppDeps): Express {
   const app = express();
@@ -80,6 +102,55 @@ export function createApp({
       limiters: allLimiters,
     }),
   );
+
+  if (vectors || retriever) {
+    const embedder = retriever
+      ? undefined
+      : createGeminiEmbedder({
+          apiKey: config.gemini.apiKey!,
+          model: config.gemini.embeddingModel,
+          dimensions: config.gemini.embeddingDimensions,
+        });
+    const chatRetriever =
+      retriever ??
+      createRetriever({
+        embedder: embedder!,
+        search: (vector, opts) =>
+          vectors!.search(vector, {
+            userId: opts.userId,
+            documentId: opts.documentId,
+            ingestionVersion: opts.ingestionVersion,
+            topK: opts.topK,
+          }),
+        async getActiveVersion(documentId) {
+          const doc = await Document.findById(documentId).lean();
+          return (doc?.activeIngestionVersion as number | undefined) ?? null;
+        },
+        async getChunks(documentId, ingestionVersion, chunkIndexes) {
+          const chunks = await DocumentChunk.find({
+            documentId,
+            ingestionVersion,
+            chunkIndex: { $in: chunkIndexes },
+          }).lean();
+          return chunks.map((c) => ({
+            _id: String(c._id),
+            chunkIndex: c.chunkIndex as number,
+            text: c.text as string,
+            sectionTitle: c.sectionTitle as string | null,
+            pageStart: c.pageStart as number | null,
+            pageEnd: c.pageEnd as number | null,
+          }));
+        },
+      });
+    const chatGenerator =
+      generator ??
+      createGenerator({ apiKey: config.gemini.apiKey!, model: config.gemini.chatModel });
+
+    api.use(
+      "/chat",
+      createChatRouter({ config, retriever: chatRetriever, generator: chatGenerator, logger }),
+    );
+  }
   app.use(API_PREFIX, api);
 
   app.use(notFound);
