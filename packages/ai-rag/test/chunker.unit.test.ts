@@ -160,6 +160,32 @@ describe("chunkBlocks", () => {
     expect(chunks.length).toBeGreaterThan(2);
     for (const chunk of chunks) expect(chunk.tokenCount).toBeLessThanOrEqual(810);
   });
+
+  it("handles a single word", () => {
+    const chunks = chunkBlocks([para("hello")], options);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.text).toBe("hello");
+  });
+
+  it("handles text exactly at the target token boundary", () => {
+    const exactText = "w".repeat(options.targetTokens * 4);
+    const chunks = chunkBlocks([para(exactText)], options);
+    expect(chunks.length).toBeGreaterThanOrEqual(1);
+    for (const chunk of chunks)
+      expect(chunk.tokenCount).toBeLessThanOrEqual(options.targetTokens + 5);
+  });
+
+  it("handles list blocks without splitting mid-item", () => {
+    const items = Array.from({ length: 20 }, (_, i) => `- Item number ${i + 1} with detail`).join(
+      "\n",
+    );
+    const chunks = chunkBlocks([{ type: "list", text: items, page: 1 }], options);
+    for (const chunk of chunks) {
+      for (const line of chunk.text.split("\n")) {
+        expect(line).toMatch(/^- Item number \d+ with detail$/);
+      }
+    }
+  });
 });
 
 describe("tables", () => {

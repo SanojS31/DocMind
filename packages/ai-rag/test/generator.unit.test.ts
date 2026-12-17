@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "../src/generator.js";
-import { createGenerator } from "../src/generator.js";
 import type { RetrievedChunk } from "../src/retriever.js";
+
+async function collectEvents(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
+  const events: ChatEvent[] = [];
+  for await (const event of gen) events.push(event);
+  return events;
+}
 
 const fakeChunks: RetrievedChunk[] = [
   {
@@ -23,74 +28,129 @@ const fakeChunks: RetrievedChunk[] = [
   },
 ];
 
-async function collectEvents(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
-  const events: ChatEvent[] = [];
-  for await (const event of gen) events.push(event);
-  return events;
+function makeStreamResult(textChunks: string[]) {
+  return {
+    [Symbol.asyncIterator]: async function* () {
+      for (const text of textChunks) yield { text };
+    },
+  };
 }
 
-describe("createGenerator", () => {
-  it("streams chunks and ends with sources + done", async () => {
-    const fakeStream = (async function* () {
-      yield { text: "Paris is " };
-      yield { text: "the capital [1]." };
-    })();
+const mockGenerateContentStream = vi.fn();
 
-    const generator = createGenerator({
-      apiKey: "fake-key",
-      model: "gemini-2.0-flash",
-    });
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class {
+    models = { generateContentStream: mockGenerateContentStream };
+  },
+}));
 
-    generator.generate = async function* (_question, chunks) {
-      // Simulate what the real generator does: stream text, then sources, then done
-      for await (const chunk of fakeStream) {
-        yield { type: "chunk" as const, text: chunk.text };
-      }
-      yield {
-        type: "sources" as const,
-        sources: chunks.map((c, i) => ({
-          index: i + 1,
-          chunkId: c.chunkId,
-          chunkIndex: c.chunkIndex,
-          pageStart: c.pageStart,
-          pageEnd: c.pageEnd,
-          ...(c.sectionTitle ? { sectionTitle: c.sectionTitle } : {}),
-          score: c.score,
-        })),
-      };
-      yield { type: "done" as const };
-    };
+describe("createGenerator (mocked Gemini)", () => {
+  it("streams text chunks and emits sources + done", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(
+      makeStreamResult(["Paris is ", "the capital [1]."]),
+    );
 
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
     const events = await collectEvents(generator.generate("What is the capital?", fakeChunks));
 
-    expect(events.filter((e) => e.type === "chunk")).toHaveLength(2);
+    const chunks = events.filter((e) => e.type === "chunk");
+    expect(chunks).toHaveLength(2);
+    expect(chunks.map((e) => (e as { text: string }).text)).toEqual([
+      "Paris is ",
+      "the capital [1].",
+    ]);
+
     const sources = events.find((e) => e.type === "sources");
     expect(sources).toBeDefined();
     if (sources?.type === "sources") {
       expect(sources.sources).toHaveLength(2);
       expect(sources.sources[0]!.index).toBe(1);
+      expect(sources.sources[0]!.chunkId).toBe("c1");
       expect(sources.sources[1]!.sectionTitle).toBe("Geography");
+      expect(sources.sources[1]!.pageStart).toBe(2);
+      expect(sources.sources[1]!.pageEnd).toBe(3);
     }
-    expect(events[events.length - 1]!.type).toBe("done");
+
+    expect(events.at(-1)!.type).toBe("done");
   });
 
-  it("yields error event on failure", async () => {
-    const generator = createGenerator({
-      apiKey: "fake-key",
-      model: "gemini-2.0-flash",
-    });
+  it("passes the correct model, system prompt and user message to Gemini", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["answer"]));
 
-    generator.generate = async function* () {
-      yield { type: "error" as const, message: "Failed to generate answer" };
-      yield { type: "done" as const };
-    };
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key", model: "gemini-custom" });
+    await collectEvents(generator.generate("Why?", fakeChunks));
 
-    const events = await collectEvents(generator.generate("question?", fakeChunks));
+    expect(mockGenerateContentStream).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-custom",
+        config: expect.objectContaining({ systemInstruction: expect.stringContaining("ONLY") }),
+        contents: expect.stringContaining("QUESTION: Why?"),
+      }),
+    );
+    const contents = mockGenerateContentStream.mock.calls.at(-1)![0].contents as string;
+    expect(contents).toContain("CONTEXT:");
+    expect(contents).toContain("[1]");
+    expect(contents).toContain("The capital of France is Paris.");
+  });
+
+  it("skips empty text chunks from Gemini", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(
+      makeStreamResult(["hello", "", "world"]),
+    );
+
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+    const events = await collectEvents(generator.generate("q", fakeChunks));
+
+    const chunks = events.filter((e) => e.type === "chunk");
+    expect(chunks).toHaveLength(2);
+  });
+
+  it("yields error + done when Gemini throws", async () => {
+    mockGenerateContentStream.mockRejectedValueOnce(new Error("API limit reached"));
+
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const events = await collectEvents(generator.generate("q", fakeChunks));
+    spy.mockRestore();
 
     expect(events[0]!.type).toBe("error");
     if (events[0]!.type === "error") {
       expect(events[0]!.message).toBe("Failed to generate answer");
     }
-    expect(events[events.length - 1]!.type).toBe("done");
+    expect(events.at(-1)!.type).toBe("done");
+  });
+
+  it("maps source references correctly, omitting sectionTitle when absent", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["ok"]));
+
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+    const events = await collectEvents(generator.generate("q", fakeChunks));
+
+    const sources = events.find((e) => e.type === "sources");
+    if (sources?.type === "sources") {
+      expect(sources.sources[0]).not.toHaveProperty("sectionTitle");
+      expect(sources.sources[1]!.sectionTitle).toBe("Geography");
+    }
+  });
+
+  it("handles empty chunks array gracefully", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["no context"]));
+
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+    const events = await collectEvents(generator.generate("anything?", []));
+
+    expect(events.filter((e) => e.type === "chunk")).toHaveLength(1);
+    const sources = events.find((e) => e.type === "sources");
+    if (sources?.type === "sources") {
+      expect(sources.sources).toHaveLength(0);
+    }
+    expect(events.at(-1)!.type).toBe("done");
   });
 });

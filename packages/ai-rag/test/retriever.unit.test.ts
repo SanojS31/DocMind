@@ -93,4 +93,45 @@ describe("createRetriever", () => {
     const result = await retriever.retrieve("question?", "user1", "doc1");
     expect(result).toHaveLength(0);
   });
+
+  it("returns empty when vector search returns no results", async () => {
+    const deps = makeDeps({ search: vi.fn().mockResolvedValue([]) });
+    const retriever = createRetriever(deps);
+    const result = await retriever.retrieve("question?", "user1", "doc1");
+    expect(result).toHaveLength(0);
+    expect(deps.getChunks).not.toHaveBeenCalled();
+  });
+
+  it("omits sectionTitle when chunk has none", async () => {
+    const deps = makeDeps();
+    const retriever = createRetriever(deps);
+    const result = await retriever.retrieve("question?", "user1", "doc1");
+    expect(result[1]).not.toHaveProperty("sectionTitle");
+  });
+
+  it("defaults to null page numbers when chunk has none", async () => {
+    const deps = makeDeps({
+      getChunks: vi.fn().mockResolvedValue([
+        { _id: "c0", chunkIndex: 0, text: "no pages", pageStart: null, pageEnd: null },
+      ]),
+      search: vi.fn().mockResolvedValue([
+        { id: "a", score: 0.8, payload: { chunkIndex: 0 } },
+      ]),
+    });
+    const retriever = createRetriever(deps);
+    const result = await retriever.retrieve("q", "u1", "d1");
+    expect(result[0]!.pageStart).toBe(0);
+    expect(result[0]!.pageEnd).toBe(0);
+  });
+
+  it("passes userId and documentId to search", async () => {
+    const searchFn = vi.fn().mockResolvedValue([]);
+    const deps = makeDeps({ search: searchFn });
+    const retriever = createRetriever(deps);
+    await retriever.retrieve("q", "user42", "doc99");
+    expect(searchFn).toHaveBeenCalledWith(
+      fakeVector,
+      expect.objectContaining({ userId: "user42", documentId: "doc99" }),
+    );
+  });
 });
