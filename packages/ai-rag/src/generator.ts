@@ -28,8 +28,11 @@ export interface Generator {
 }
 
 export function createGenerator(options: GeneratorOptions): Generator {
-  const client = new GoogleGenAI({ apiKey: options.apiKey });
-  const model = options.model ?? "gemini-2.0-flash";
+  const client = new GoogleGenAI({
+    apiKey: options.apiKey,
+    httpOptions: { apiVersion: "v1beta" },
+  });
+  const model = options.model ?? "gemini-3.5-flash-lite";
 
   return {
     async *generate(question, chunks) {
@@ -71,7 +74,9 @@ export function createGenerator(options: GeneratorOptions): Generator {
 
         yield { type: "sources", sources };
         yield { type: "done" };
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error("[generator] Gemini error:", msg, err);
         yield { type: "error", message: "Failed to generate answer" };
         yield { type: "done" };
       }

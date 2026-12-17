@@ -46,7 +46,7 @@ const envSchema = z.object({
   QDRANT_COLLECTION_PREFIX: z.string().default("docmind"),
   GEMINI_EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
   GEMINI_EMBEDDING_DIMS: z.coerce.number().int().default(768),
-  GEMINI_CHAT_MODEL: z.string().default("gemini-2.0-flash"),
+  GEMINI_CHAT_MODEL: z.string().default("gemini-3.5-flash-lite"),
 });
 
 export interface RateRule {
