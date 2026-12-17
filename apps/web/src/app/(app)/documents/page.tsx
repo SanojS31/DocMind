@@ -14,10 +14,10 @@ export default function DocumentsPage() {
   return (
     <div className="mx-auto max-w-5xl">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Your Documents</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-950">Your Documents</h1>
+          <p className="mt-1 text-sm text-neutral-500">
             Upload PDFs to start asking questions
           </p>
         </div>
@@ -50,7 +50,7 @@ function DocumentsGrid({
         {[1, 2, 3].map((i) => (
           <div
             key={i}
-            className="skeleton h-40 rounded-2xl"
+            className="skeleton h-40 rounded-xl"
           />
         ))}
       </div>
@@ -61,7 +61,7 @@ function DocumentsGrid({
     return (
       <div className="mt-20 flex flex-col items-center text-center">
         <svg
-          className="text-slate-300"
+          className="text-neutral-300"
           width="64"
           height="64"
           viewBox="0 0 64 64"
@@ -80,10 +80,10 @@ function DocumentsGrid({
             strokeLinejoin="round"
           />
         </svg>
-        <h2 className="mt-4 text-lg font-semibold text-slate-700">
+        <h2 className="mt-4 text-lg font-semibold tracking-tight text-neutral-950">
           No documents yet
         </h2>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-neutral-500">
           Upload a PDF to get started
         </p>
         <Button className="mt-6" onClick={onUpload}>

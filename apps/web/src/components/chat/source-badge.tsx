@@ -1,3 +1,4 @@
+import { FileText } from "lucide-react";
 import type { Source } from "@/lib/hooks/use-chat";
 
 interface SourceBadgeProps {
@@ -12,15 +13,13 @@ export function SourceBadge({ source }: SourceBadgeProps) {
 
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600"
+      className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-600"
       title={source.sectionTitle ?? pageLabel}
     >
-      <span>📄</span>
+      <FileText size={12} strokeWidth={1.75} aria-hidden />
       <span>{pageLabel}</span>
       {source.sectionTitle && (
-        <span className="ml-1 text-[10px] text-slate-500">
-          — {source.sectionTitle}
-        </span>
+        <span className="ml-1 text-[10px] text-neutral-400">— {source.sectionTitle}</span>
       )}
     </span>
   );

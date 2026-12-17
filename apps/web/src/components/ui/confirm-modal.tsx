@@ -48,24 +48,29 @@ export function ConfirmModal({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="w-full max-w-sm rounded-2xl bg-white border border-slate-200/60 p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-modal-title"
+            className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-            <p className="mt-2 text-sm text-slate-500">{message}</p>
+            <h3 id="confirm-modal-title" className="text-base font-semibold tracking-tight text-neutral-950">
+              {title}
+            </h3>
+            <p className="mt-2 text-sm text-neutral-500">{message}</p>
             <div className="mt-6 flex justify-end gap-3">
               <button
                 onClick={onCancel}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 cursor-pointer"
+                className="cursor-pointer rounded-lg border border-neutral-950 bg-white px-4 py-2 text-sm font-medium text-neutral-950 transition-colors duration-150 hover:bg-neutral-50"
               >
                 Cancel
               </button>
               <button
                 onClick={onConfirm}
-                className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors duration-150 cursor-pointer ${
+                className={`cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors duration-150 ${
                   variant === "danger"
-                    ? "bg-rose-500 hover:bg-rose-600"
-                    : "bg-accent hover:bg-accent-hover"
+                    ? "bg-danger hover:bg-red-700"
+                    : "bg-neutral-950 hover:bg-neutral-800"
                 }`}
               >
                 {confirmLabel}

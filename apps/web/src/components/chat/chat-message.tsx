@@ -27,15 +27,15 @@ export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
     >
       <div className={`max-w-2xl ${isUser ? "items-end" : "items-start"} flex flex-col`}>
         {!isUser && (
-          <span className="mb-1 ml-1 text-[11px] font-medium text-slate-400">
+          <span className="mb-1 ml-1 text-[11px] font-medium text-neutral-500">
             Velox
           </span>
         )}
         <div
           className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
             isUser
-              ? "rounded-br-md bg-accent text-white"
-              : "rounded-bl-md bg-white/80 backdrop-blur-sm text-slate-900 border border-slate-100/80"
+              ? "rounded-br-md bg-neutral-950 text-white"
+              : "rounded-bl-md border border-neutral-200 bg-white text-neutral-950"
           }`}
         >
           <span
@@ -63,7 +63,7 @@ export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
             transition={{ duration: 0.4, delay: 0.2 }}
             className="mt-2 ml-1"
           >
-            <span className="mb-1 block text-xs text-slate-400">Sources</span>
+            <span className="mb-1 block text-xs text-neutral-500">Sources</span>
             <div className="flex flex-wrap gap-1.5">
               {topSources.map((s) => (
                   <SourceBadge key={s.chunkId} source={s} />

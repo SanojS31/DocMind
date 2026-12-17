@@ -38,12 +38,16 @@ export function UploadZone({ onClose }: UploadZoneProps) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-md rounded-2xl bg-white/90 backdrop-blur-md p-8 border border-slate-200/60"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Upload a document"
+        className="relative mx-4 w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 text-text-muted hover:text-text-primary transition-colors duration-200"
+          aria-label="Close"
+          className="absolute top-4 right-4 cursor-pointer text-neutral-400 transition-colors duration-150 hover:text-neutral-950"
         >
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
             <path
@@ -58,12 +62,12 @@ export function UploadZone({ onClose }: UploadZoneProps) {
         <motion.div
           animate={
             dragOver
-              ? { scale: 1.02, borderColor: "rgb(244 63 94)" }
-              : { scale: 1, borderColor: "rgb(226 232 240)" }
+              ? { scale: 1.02, borderColor: "#0a0a0a" }
+              : { scale: 1, borderColor: "#e5e5e5" }
           }
           transition={{ duration: 0.2 }}
           className={`mt-2 flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-10 transition-colors ${
-            dragOver ? "bg-accent-light" : "hover:border-text-muted"
+            dragOver ? "bg-neutral-50" : ""
           }`}
           onDragOver={(e: DragEvent) => {
             e.preventDefault();
@@ -74,15 +78,16 @@ export function UploadZone({ onClose }: UploadZoneProps) {
         >
           {isPending ? (
             <div className="flex flex-col items-center gap-3">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent border-t-transparent" />
-              <p className="text-sm text-text-secondary">
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-neutral-950 border-t-transparent" />
+              <p className="text-sm text-neutral-600">
                 Uploading {fileName}...
               </p>
             </div>
           ) : (
             <>
               <svg
-                className="mb-4 text-text-muted"
+                className="mb-4 text-neutral-400"
+                aria-hidden
                 width="48"
                 height="48"
                 viewBox="0 0 48 48"
@@ -103,19 +108,19 @@ export function UploadZone({ onClose }: UploadZoneProps) {
                   strokeLinejoin="round"
                 />
               </svg>
-              <p className="text-sm font-medium text-text-primary">
+              <p className="text-sm font-medium text-neutral-950">
                 Drop your PDF here
               </p>
-              <p className="mt-1 text-xs text-text-muted">
+              <p className="mt-1 text-xs text-neutral-500">
                 or{" "}
                 <button
-                  className="text-accent hover:text-accent-hover font-medium transition-colors duration-200"
+                  className="cursor-pointer font-medium text-neutral-950 underline underline-offset-4 decoration-neutral-300 transition-colors duration-150 hover:decoration-neutral-950"
                   onClick={() => inputRef.current?.click()}
                 >
                   click to browse
                 </button>
               </p>
-              <p className="mt-3 text-xs text-text-muted">PDF up to 50 MB</p>
+              <p className="mt-3 text-xs text-neutral-500">PDF up to 10 MB</p>
             </>
           )}
         </motion.div>

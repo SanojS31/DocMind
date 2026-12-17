@@ -45,13 +45,14 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
     <div className="mx-auto w-full max-w-3xl">
       <form
         onSubmit={handleSubmit}
-        className="flex items-end gap-2 rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/60 p-3"
+        className="flex items-end gap-2 rounded-2xl border border-neutral-200 bg-white p-3 transition-colors duration-150 focus-within:border-neutral-950"
       >
         <textarea
           ref={textareaRef}
           rows={1}
+          aria-label="Ask a question about this document"
           placeholder="Ask a question about this document..."
-          className="flex-1 resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          className="flex-1 resize-none self-center bg-transparent text-sm text-neutral-950 placeholder:text-neutral-400 focus:outline-none"
           onKeyDown={handleKeyDown}
           onInput={handleInput}
           readOnly={disabled}
@@ -59,7 +60,8 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
         <button
           type="submit"
           disabled={disabled}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none"
+          aria-label="Send message"
+          className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-neutral-950 text-white transition-colors duration-150 hover:bg-neutral-800 disabled:pointer-events-none disabled:opacity-50"
         >
           {disabled ? (
             <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
