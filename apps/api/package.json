@@ -13,6 +13,8 @@
     "@docmind/core": "workspace:*",
     "@docmind/parsers": "workspace:*",
     "@docmind/shared": "workspace:*",
+    "@docmind/worker": "workspace:*",
+    "bullmq": "6.7.12",
     "@node-rs/argon2": "2.2.2",
     "busboy": "1.6.0",
     "cookie-parser": "1.4.7",

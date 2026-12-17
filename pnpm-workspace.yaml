@@ -16,6 +16,8 @@ minimumReleaseAgeExclude:
 
 # pnpm blocks dependency install scripts by default; esbuild (used by vitest/tsx) needs its binary.
 allowBuilds:
+  "@tailwindcss/oxide": true
   esbuild: true
   msgpackr-extract: false
   protobufjs: true
+  sharp: true

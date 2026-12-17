@@ -3,6 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./cleaner": "./src/cleaner.ts",
+    "./janitor": "./src/janitor.ts",
+    "./config": "./src/config.ts"
+  },
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",

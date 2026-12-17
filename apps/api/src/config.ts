@@ -47,6 +47,17 @@ const envSchema = z.object({
   GEMINI_EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
   GEMINI_EMBEDDING_DIMS: z.coerce.number().int().default(768),
   GEMINI_CHAT_MODEL: z.string().default("gemini-3.5-flash-lite"),
+
+  EMBED_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(16),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
+  QUEUE_PREFIX: z.string().optional(),
+  MAX_PDF_PAGES: z.coerce.number().int().positive().default(200),
+  MAX_TEXT_CHARS: z.coerce.number().int().positive().default(800_000),
+  CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).default(800),
+  CHUNK_OVERLAP_TOKENS: z.coerce.number().int().min(0).default(120),
+  CHUNK_MIN_TOKENS: z.coerce.number().int().min(0).default(250),
+  JANITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(60_000),
+  JANITOR_STALE_AFTER_MS: z.coerce.number().int().min(30_000).default(600_000),
 });
 
 export interface RateRule {
@@ -79,6 +90,14 @@ export interface Config {
     chatModel: string;
   };
   qdrant: { url: string; apiKey?: string; collection: string };
+  worker: {
+    concurrency: number;
+    queuePrefix?: string;
+    limits: { maxPdfPages: number; maxTextChars: number; maxDocxXmlBytes: number };
+    chunk: { targetTokens: number; overlapTokens: number; minTokens: number };
+    embeddingBatchSize: number;
+    janitor: { intervalMs: number; staleAfterMs: number };
+  };
 }
 
 export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -148,6 +167,25 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
         e.GEMINI_EMBEDDING_MODEL,
         e.GEMINI_EMBEDDING_DIMS,
       ),
+    },
+    worker: {
+      concurrency: e.WORKER_CONCURRENCY,
+      queuePrefix: e.QUEUE_PREFIX,
+      limits: {
+        maxPdfPages: e.MAX_PDF_PAGES,
+        maxTextChars: e.MAX_TEXT_CHARS,
+        maxDocxXmlBytes: 40 * 1024 * 1024,
+      },
+      chunk: {
+        targetTokens: e.CHUNK_TARGET_TOKENS,
+        overlapTokens: e.CHUNK_OVERLAP_TOKENS,
+        minTokens: e.CHUNK_MIN_TOKENS,
+      },
+      embeddingBatchSize: e.EMBED_BATCH_SIZE,
+      janitor: {
+        intervalMs: e.JANITOR_INTERVAL_MS,
+        staleAfterMs: e.JANITOR_STALE_AFTER_MS,
+      },
     },
   };
 }
