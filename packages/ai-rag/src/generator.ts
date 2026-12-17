@@ -1,20 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
+import { capSourceText, type SourceReference } from "@docmind/shared";
 import { buildContextBlock, buildSystemPrompt } from "./prompt.js";
 import type { RetrievedChunk } from "./retriever.js";
+
+export type { SourceReference };
 
 export interface GeneratorOptions {
   apiKey: string;
   model?: string;
-}
-
-export interface SourceReference {
-  index: number;
-  chunkId: string;
-  chunkIndex: number;
-  pageStart: number;
-  pageEnd: number;
-  sectionTitle?: string;
-  score: number;
 }
 
 export type ChatEvent =
@@ -66,10 +59,13 @@ export function createGenerator(options: GeneratorOptions): Generator {
           index: i + 1,
           chunkId: c.chunkId,
           chunkIndex: c.chunkIndex,
+          // The retriever reports 0 for formats without pages.
+          page: c.pageStart > 0 ? c.pageStart : null,
           pageStart: c.pageStart,
           pageEnd: c.pageEnd,
           ...(c.sectionTitle ? { sectionTitle: c.sectionTitle } : {}),
           score: c.score,
+          text: capSourceText(c.text),
         }));
 
         yield { type: "sources", sources };

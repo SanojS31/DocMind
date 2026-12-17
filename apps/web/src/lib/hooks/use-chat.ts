@@ -7,10 +7,14 @@ export interface Source {
   index: number;
   chunkId: string;
   chunkIndex: number;
+  /** null for formats without pages (DOCX, TXT). */
+  page: number | null;
   pageStart: number;
   pageEnd: number;
   sectionTitle?: string;
   score: number;
+  /** The cited passage, at most 600 characters. */
+  text: string;
 }
 
 export interface ChatMessage {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   Document,
+  DocumentChunk,
   IngestionRun,
   cleanupJobId,
   ingestionJobId,
@@ -22,12 +23,16 @@ import {
   INGESTION_ERRORS,
   INGESTION_RUN_STATUS,
   isObjectId,
+  type DocumentPagesResponse,
+  type DocumentStats,
+  type IngestionStage,
   type PublicDocument,
   type SourceType,
 } from "@docmind/shared";
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
 import type { Logger } from "../../lib/logger.js";
+import { buildPages } from "./pages.js";
 import type { ParsedUpload } from "./upload.js";
 
 interface DocLike {
@@ -39,11 +44,19 @@ interface DocLike {
   errorCode?: string | null;
   errorMessage?: string | null;
   pageCount?: number | null;
+  chunkCount?: number | null;
+  progress?: { stage: string; percent: number } | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
+const ACTIVE_STATUSES: readonly string[] = [DOCUMENT_STATUS.QUEUED, DOCUMENT_STATUS.PROCESSING];
+
 export function toPublicDocument(doc: DocLike): PublicDocument {
+  const progress =
+    doc.progress && ACTIVE_STATUSES.includes(doc.status)
+      ? { stage: doc.progress.stage as IngestionStage, percent: doc.progress.percent }
+      : undefined;
   return {
     id: doc.id,
     fileName: doc.fileName,
@@ -53,12 +66,30 @@ export function toPublicDocument(doc: DocLike): PublicDocument {
     errorCode: doc.errorCode ?? null,
     errorMessage: doc.errorMessage ?? null,
     pageCount: doc.pageCount ?? null,
+    chunkCount: doc.chunkCount ?? null,
+    ...(progress ? { progress } : {}),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };
 }
 
+/** `inline` keeps PDFs viewable in the browser; the UTF-8 form preserves non-ASCII file names. */
+export function inlineDisposition(fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const encoded = encodeURIComponent(fileName).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 const notFound = () => new AppError(404, ERROR_CODES.NOT_FOUND, "Document not found");
+const notReady = () =>
+  new AppError(
+    409,
+    ERROR_CODES.INVALID_STATE,
+    "Document is not ready yet. Wait for indexing to finish.",
+  );
 
 function isDuplicateKeyError(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === 11000;
@@ -86,7 +117,12 @@ export function createDocumentsService({ config, storage, queue, cleanupQueue, l
       { _id: documentId, userId },
       {
         $inc: { ingestionVersion: 1 },
-        $set: { status: DOCUMENT_STATUS.QUEUED, errorCode: null, errorMessage: null },
+        $set: {
+          status: DOCUMENT_STATUS.QUEUED,
+          errorCode: null,
+          errorMessage: null,
+          progress: null,
+        },
       },
       { returnDocument: "after" },
     );
@@ -214,6 +250,69 @@ export function createDocumentsService({ config, storage, queue, cleanupQueue, l
 
     async get(userId: string, id: string): Promise<PublicDocument> {
       return toPublicDocument(await findOwned(userId, id));
+    },
+
+    async openFile(userId: string, id: string) {
+      const doc = await findOwned(userId, id);
+      if (doc.status !== DOCUMENT_STATUS.INDEXED) throw notReady();
+      let stored;
+      try {
+        stored = await storage.stream(doc.storageKey);
+      } catch (err) {
+        logger.error({ err, documentId: id }, "could not read stored file");
+        throw new AppError(
+          503,
+          ERROR_CODES.STORAGE_UNAVAILABLE,
+          "File storage is unavailable. Try again shortly.",
+        );
+      }
+      const mime = MIME_BY_TYPE[doc.sourceType];
+      return {
+        ...stored,
+        fileName: doc.fileName,
+        contentType: doc.sourceType === "txt" ? `${mime}; charset=utf-8` : mime,
+      };
+    },
+
+    async pages(
+      userId: string,
+      id: string,
+      options: { offset: number; limit: number },
+    ): Promise<DocumentPagesResponse> {
+      const doc = await findOwned(userId, id);
+      if (doc.status !== DOCUMENT_STATUS.INDEXED) throw notReady();
+      const chunks = await DocumentChunk.find(
+        { documentId: doc.id, ingestionVersion: doc.activeIngestionVersion },
+        { _id: 0, chunkIndex: 1, text: 1, pageStart: 1, pageEnd: 1 },
+      ).lean();
+      const all = buildPages(
+        chunks.map((c) => ({
+          chunkIndex: c.chunkIndex,
+          text: c.text,
+          pageStart: c.pageStart ?? null,
+          pageEnd: c.pageEnd ?? null,
+        })),
+      );
+      const end = options.offset + options.limit;
+      return {
+        pages: all.slice(options.offset, end),
+        total: all.length,
+        nextOffset: end < all.length ? end : null,
+      };
+    },
+
+    async stats(userId: string): Promise<DocumentStats> {
+      const docs = await Document.find(
+        { userId, status: { $nin: [DOCUMENT_STATUS.DELETING, DOCUMENT_STATUS.DELETED] } },
+        { status: 1, pageCount: 1, chunkCount: 1, sizeBytes: 1 },
+      ).lean();
+      const indexed = docs.filter((d) => d.status === DOCUMENT_STATUS.INDEXED);
+      return {
+        documents: docs.length,
+        pagesIndexed: indexed.reduce((sum, d) => sum + (d.pageCount ?? 0), 0),
+        chunks: indexed.reduce((sum, d) => sum + (d.chunkCount ?? 0), 0),
+        storageBytes: docs.reduce((sum, d) => sum + d.sizeBytes, 0),
+      };
     },
 
     async delete(userId: string, id: string): Promise<PublicDocument> {

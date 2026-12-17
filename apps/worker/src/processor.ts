@@ -10,6 +10,7 @@ import {
   type IngestionJobData,
 } from "@docmind/shared";
 import type { Logger } from "./logger.js";
+import { setProgress, STAGE_START } from "./progress.js";
 
 export interface ProcessorDeps {
   storage: Storage;
@@ -44,6 +45,7 @@ export function createProcessor({ storage, logger, limits, chunk }: ProcessorDep
           status: DOCUMENT_STATUS.FAILED,
           errorCode: code,
           errorMessage: INGESTION_ERRORS[code],
+          progress: null,
         },
       },
     );
@@ -79,7 +81,14 @@ export function createProcessor({ storage, logger, limits, chunk }: ProcessorDep
 
     await Document.updateOne(
       { _id: documentId, ingestionVersion: version },
-      { $set: { status: DOCUMENT_STATUS.PROCESSING, errorCode: null, errorMessage: null } },
+      {
+        $set: {
+          status: DOCUMENT_STATUS.PROCESSING,
+          errorCode: null,
+          errorMessage: null,
+          progress: { stage: "parsing", percent: STAGE_START.parsing },
+        },
+      },
     );
     // Only the first attempt sets startedAt; retries keep it.
     await IngestionRun.updateOne(
@@ -94,6 +103,7 @@ export function createProcessor({ storage, logger, limits, chunk }: ProcessorDep
     try {
       const bytes = await storage.get(doc.storageKey);
       const parsed = await parseDocument(doc.sourceType, bytes, limits);
+      await setProgress(documentId, version, "chunking");
       const chunks = chunkBlocks(parsed.blocks, chunk);
       if (chunks.length === 0) throw new ParseError("EMPTY_DOCUMENT");
 
@@ -110,7 +120,13 @@ export function createProcessor({ storage, logger, limits, chunk }: ProcessorDep
       // If the document was deleted or re-queued while we worked, throw this attempt's output away.
       const stillWanted = await Document.updateOne(
         { _id: documentId, ingestionVersion: version, status: DOCUMENT_STATUS.PROCESSING },
-        { $set: { pageCount: parsed.pageCount, chunkCount: chunks.length } },
+        {
+          $set: {
+            pageCount: parsed.pageCount,
+            chunkCount: chunks.length,
+            progress: { stage: "embedding", percent: STAGE_START.embedding },
+          },
+        },
       );
       if (stillWanted.matchedCount === 0) {
         await DocumentChunk.deleteMany({ documentId, ingestionVersion: version });

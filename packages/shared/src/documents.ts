@@ -53,6 +53,16 @@ export interface IngestionJobData {
   ingestionVersion: number;
 }
 
+export const INGESTION_STAGES = ["parsing", "chunking", "embedding", "indexing"] as const;
+export type IngestionStage = (typeof INGESTION_STAGES)[number];
+
+/** How far the current indexing attempt has got. Only present while a document is being processed. */
+export interface DocumentProgress {
+  stage: IngestionStage;
+  /** Overall progress of the attempt, 0 to 100. */
+  percent: number;
+}
+
 export interface PublicDocument {
   id: string;
   fileName: string;
@@ -62,6 +72,29 @@ export interface PublicDocument {
   errorCode: string | null;
   errorMessage: string | null;
   pageCount: number | null;
+  chunkCount: number | null;
+  progress?: DocumentProgress;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DocumentPage {
+  page: number;
+  text: string;
+}
+
+export const DOCUMENT_PAGES_MAX_LIMIT = 200;
+
+export interface DocumentPagesResponse {
+  pages: DocumentPage[];
+  /** Number of pages that have text. Pages without any text (blank or image-only) are left out. */
+  total: number;
+  nextOffset: number | null;
+}
+
+export interface DocumentStats {
+  documents: number;
+  pagesIndexed: number;
+  chunks: number;
+  storageBytes: number;
 }

@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
@@ -59,6 +60,12 @@ export function createStorage(config: StorageConfig) {
       const res = await client.send(new GetObjectCommand({ Bucket, Key: key }));
       if (!res.Body) throw new Error(`Empty object: ${key}`);
       return Buffer.from(await res.Body.transformToByteArray());
+    },
+
+    async stream(key: string): Promise<{ body: Readable; contentLength: number | null }> {
+      const res = await client.send(new GetObjectCommand({ Bucket, Key: key }));
+      if (!(res.Body instanceof Readable)) throw new Error(`Empty object: ${key}`);
+      return { body: res.Body, contentLength: res.ContentLength ?? null };
     },
 
     async delete(key: string): Promise<void> {

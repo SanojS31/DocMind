@@ -4,6 +4,7 @@ import { Document, DocumentChunk, IngestionRun, pointIdFor, type VectorStore } f
 import { DOCUMENT_STATUS, INGESTION_ERRORS, INGESTION_RUN_STATUS } from "@docmind/shared";
 import type { Logger } from "./logger.js";
 import type { IngestionResult, JobLike } from "./processor.js";
+import { embeddingPercent, setProgress } from "./progress.js";
 
 export interface IndexerDeps {
   embedder: EmbeddingProvider;
@@ -47,6 +48,7 @@ export function createIndexer({ embedder, vectors, logger, batchSize = 16 }: Ind
           status: DOCUMENT_STATUS.FAILED,
           errorCode: "INGESTION_FAILED",
           errorMessage: INGESTION_ERRORS.INGESTION_FAILED,
+          progress: null,
         },
       },
     );
@@ -117,10 +119,13 @@ export function createIndexer({ embedder, vectors, logger, batchSize = 16 }: Ind
             },
           })),
         );
+        const done = Math.min(i + batchSize, chunks.length);
+        await setProgress(documentId, version, "embedding", embeddingPercent(done, chunks.length));
       }
 
       // Only a version whose every chunk is in the index may become searchable.
       await IngestionRun.updateOne({ documentId, version }, { $set: { stage: "INDEXING" } });
+      await setProgress(documentId, version, "indexing");
       const indexed = await vectors.countVersion(userId, documentId, version);
       if (indexed !== chunks.length) {
         throw new Error(`Index check failed: ${indexed} of ${chunks.length} chunks are stored`);
@@ -132,8 +137,10 @@ export function createIndexer({ embedder, vectors, logger, batchSize = 16 }: Ind
           $set: {
             status: DOCUMENT_STATUS.INDEXED,
             activeIngestionVersion: version,
+            chunkCount: chunks.length,
             errorCode: null,
             errorMessage: null,
+            progress: null,
           },
         },
       );

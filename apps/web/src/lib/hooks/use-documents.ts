@@ -12,8 +12,18 @@ export interface Document {
   errorCode: string | null;
   errorMessage: string | null;
   pageCount: number | null;
+  chunkCount: number | null;
+  /** Only present while the document is queued or processing. */
+  progress?: { stage: "parsing" | "chunking" | "embedding" | "indexing"; percent: number };
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DocumentStats {
+  documents: number;
+  pagesIndexed: number;
+  chunks: number;
+  storageBytes: number;
 }
 
 export function useDocuments() {

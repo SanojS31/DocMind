@@ -58,6 +58,24 @@ describe("processor: success", () => {
     expect(run?.status).toBe(INGESTION_RUN_STATUS.PROCESSING);
     expect(run?.attempts).toBe(1);
     expect(run?.startedAt).toBeTruthy();
+    expect((await Document.findById(seeded.documentId).lean())?.progress).toEqual({
+      stage: "embedding",
+      percent: 25,
+    });
+  });
+
+  it("reports the parsing stage as soon as it starts", async () => {
+    const seeded = await seedDocument(infra, { sourceType: "txt", bytes: shortText });
+    let duringRead: unknown;
+    const watching = {
+      get: async (key: string) => {
+        duringRead = (await Document.findById(seeded.documentId).lean())?.progress;
+        return infra.storage.get(key);
+      },
+    } as unknown as Storage;
+
+    await makeProcessor(watching)(fakeJob(seeded.data));
+    expect(duringRead).toEqual({ stage: "parsing", percent: 5 });
   });
 
   it("tags every chunk with its owner, document and version and numbers them from zero", async () => {
@@ -178,6 +196,7 @@ describe("processor: failures", () => {
     expect(doc?.status).toBe(DOCUMENT_STATUS.FAILED);
     expect(doc?.errorCode).toBe("SCANNED_PDF_UNSUPPORTED");
     expect(doc?.errorMessage).toBe(INGESTION_ERRORS.SCANNED_PDF_UNSUPPORTED);
+    expect(doc?.progress).toBeNull();
     expect(run?.status).toBe(INGESTION_RUN_STATUS.FAILED);
     expect(run?.finishedAt).toBeTruthy();
     expect(await DocumentChunk.countDocuments({ documentId: seeded.documentId })).toBe(0);

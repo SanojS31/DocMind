@@ -1,12 +1,13 @@
+import { pipeline } from "node:stream/promises";
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { ERROR_CODES } from "@docmind/shared";
+import { DOCUMENT_PAGES_MAX_LIMIT, ERROR_CODES } from "@docmind/shared";
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
 import { requireCsrf } from "../../middleware/csrf.js";
 import { consumeOrThrow, type Limiters } from "../../middleware/rate-limit.js";
 import { requireAuth } from "../../middleware/require-auth.js";
-import type { DocumentsService } from "./documents.service.js";
+import { inlineDisposition, type DocumentsService } from "./documents.service.js";
 import { readUpload } from "./upload.js";
 
 interface Deps {
@@ -19,6 +20,26 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
   cursor: z.string().optional(),
 });
+
+const pagesQuery = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(DOCUMENT_PAGES_MAX_LIMIT)
+    .default(DOCUMENT_PAGES_MAX_LIMIT),
+});
+
+function parseQuery<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
+  const query = schema.safeParse(input);
+  if (!query.success) {
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, "Invalid query", {
+      details: query.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+    });
+  }
+  return query.data;
+}
 
 function userIdOf(req: Request): string {
   const id = req.auth?.userId;
@@ -39,13 +60,11 @@ export function createDocumentsRouter({ config, service, limiters }: Deps): Rout
   });
 
   router.get("/", async (req, res) => {
-    const query = listQuery.safeParse(req.query);
-    if (!query.success) {
-      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, "Invalid query", {
-        details: query.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
-      });
-    }
-    res.json(await service.list(userIdOf(req), query.data));
+    res.json(await service.list(userIdOf(req), parseQuery(listQuery, req.query)));
+  });
+
+  router.get("/stats", async (req, res) => {
+    res.json(await service.stats(userIdOf(req)));
   });
 
   router.get("/:id", async (req, res) => {
@@ -60,7 +79,23 @@ export function createDocumentsRouter({ config, service, limiters }: Deps): Rout
       errorCode: doc.errorCode,
       errorMessage: doc.errorMessage,
       pageCount: doc.pageCount,
+      chunkCount: doc.chunkCount,
+      ...(doc.progress ? { progress: doc.progress } : {}),
     });
+  });
+
+  router.get("/:id/file", async (req, res) => {
+    const file = await service.openFile(userIdOf(req), String(req.params.id));
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", inlineDisposition(file.fileName));
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    if (file.contentLength !== null) res.setHeader("Content-Length", String(file.contentLength));
+    await pipeline(file.body, res);
+  });
+
+  router.get("/:id/pages", async (req, res) => {
+    const query = parseQuery(pagesQuery, req.query);
+    res.json(await service.pages(userIdOf(req), String(req.params.id), query));
   });
 
   router.post("/:id/retry", requireCsrf(), async (req, res) => {

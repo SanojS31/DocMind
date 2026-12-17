@@ -139,6 +139,51 @@ describe("createGenerator (mocked Gemini)", () => {
     }
   });
 
+  it("includes the page and the passage text in every source", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["ok"]));
+
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+    const events = await collectEvents(generator.generate("q", fakeChunks));
+
+    const sources = events.find((e) => e.type === "sources");
+    expect(sources?.type === "sources" && sources.sources).toEqual([
+      expect.objectContaining({
+        chunkId: "c1",
+        page: 1,
+        score: 0.9,
+        text: "The capital of France is Paris.",
+      }),
+      expect.objectContaining({
+        chunkId: "c2",
+        page: 2,
+        sectionTitle: "Geography",
+        score: 0.7,
+        text: "France is in Western Europe.",
+      }),
+    ]);
+  });
+
+  it("caps source text at 600 characters and reports no page for unpaged formats", async () => {
+    mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["ok"]));
+
+    const long = "word ".repeat(400);
+    const { createGenerator } = await import("../src/generator.js");
+    const generator = createGenerator({ apiKey: "fake-key" });
+    const events = await collectEvents(
+      generator.generate("q", [
+        { chunkId: "d1", chunkIndex: 0, text: long, pageStart: 0, pageEnd: 0, score: 0.5 },
+      ]),
+    );
+
+    const sources = events.find((e) => e.type === "sources");
+    const source = sources?.type === "sources" ? sources.sources[0] : undefined;
+    expect(source?.page).toBeNull();
+    expect(source?.text.length).toBeLessThanOrEqual(600);
+    expect(source?.text.endsWith("…")).toBe(true);
+    expect(long.startsWith(source!.text.slice(0, -1))).toBe(true);
+  });
+
   it("handles empty chunks array gracefully", async () => {
     mockGenerateContentStream.mockResolvedValueOnce(makeStreamResult(["no context"]));
 

@@ -1,5 +1,13 @@
 import { Schema, Types, model } from "mongoose";
-import { DOCUMENT_STATUS, SOURCE_TYPES } from "@docmind/shared";
+import { DOCUMENT_STATUS, INGESTION_STAGES, SOURCE_TYPES } from "@docmind/shared";
+
+const progressSchema = new Schema(
+  {
+    stage: { type: String, enum: INGESTION_STAGES, required: true },
+    percent: { type: Number, min: 0, max: 100, required: true },
+  },
+  { _id: false },
+);
 
 const documentSchema = new Schema(
   {
@@ -20,6 +28,8 @@ const documentSchema = new Schema(
     errorMessage: { type: String, default: null },
     pageCount: { type: Number, default: null },
     chunkCount: { type: Number, default: null },
+    /** Written by the worker while an attempt runs; cleared when it succeeds or fails. */
+    progress: { type: progressSchema, default: null },
     /** Counter of indexing attempts. Each attempt writes under its own version number. */
     ingestionVersion: { type: Number, default: 0 },
     /** The version that is searchable right now. 0 means nothing is indexed yet. */

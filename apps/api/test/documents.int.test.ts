@@ -1,9 +1,16 @@
 import { randomBytes } from "node:crypto";
 import type { Express } from "express";
 import { zipSync } from "fflate";
-import request from "supertest";
+import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Document, ingestionJobId, type IngestionQueue, type Storage } from "@docmind/core";
+import {
+  Document,
+  DocumentChunk,
+  ingestionJobId,
+  type IngestionQueue,
+  type Storage,
+} from "@docmind/core";
+import { DOCUMENT_STATUS } from "@docmind/shared";
 import { cookieHeader, getCookies, startTestInfra, type TestInfra } from "./helpers.js";
 
 const PASSWORD = "correct horse battery";
@@ -54,6 +61,44 @@ function upload(
 }
 
 const authed = (session: Session) => ({ Cookie: cookieHeader(session.cookies) });
+
+/** Uploads a file and marks it indexed with the given chunks, as the worker would. */
+async function indexedDoc(
+  session: Session,
+  file: Buffer,
+  filename: string,
+  chunks: { text: string; pageStart: number | null; pageEnd?: number | null }[],
+  pageCount: number | null = null,
+) {
+  const res = await upload(app, session, file, filename);
+  expect(res.status).toBe(202);
+  const id = res.body.document.id as string;
+  await DocumentChunk.insertMany(
+    chunks.map((c, i) => ({
+      documentId: id,
+      userId: session.userId,
+      ingestionVersion: 1,
+      chunkIndex: i,
+      text: c.text,
+      pageStart: c.pageStart,
+      pageEnd: c.pageEnd ?? c.pageStart,
+      tokenCount: Math.ceil(c.text.length / 4),
+      contentHash: unique(),
+    })),
+  );
+  await Document.updateOne(
+    { _id: id },
+    {
+      $set: {
+        status: DOCUMENT_STATUS.INDEXED,
+        activeIngestionVersion: 1,
+        chunkCount: chunks.length,
+        pageCount,
+      },
+    },
+  );
+  return id;
+}
 
 beforeAll(async () => {
   infra = await startTestInfra();
@@ -410,5 +455,284 @@ describe("DELETE /:id", () => {
   it("requires authentication", async () => {
     const res = await request(app).delete(`${DOCS}/000000000000000000000000`);
     expect(res.status).toBe(401);
+  });
+});
+
+const binary = (res: Response, done: (err: Error | null, body: Buffer) => void) => {
+  // At this point superagent hands over the raw response stream.
+  const stream = res as unknown as NodeJS.ReadableStream;
+  const parts: Buffer[] = [];
+  stream.on("data", (c: Buffer) => parts.push(c));
+  stream.on("end", () => done(null, Buffer.concat(parts)));
+};
+
+describe("GET /:id/file", () => {
+  it("streams the original file inline with private caching", async () => {
+    const session = await signUp("file");
+    const bytes = pdf();
+    const id = await indexedDoc(session, bytes, "Q3 Report.pdf", [{ text: "x", pageStart: 1 }]);
+
+    const res = await request(app)
+      .get(`${DOCS}/${id}/file`)
+      .set(authed(session))
+      .buffer(true)
+      .parse(binary);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/pdf");
+    expect(res.headers["content-disposition"]).toBe(
+      `inline; filename="Q3 Report.pdf"; filename*=UTF-8''Q3%20Report.pdf`,
+    );
+    expect(res.headers["cache-control"]).toBe("private, max-age=3600");
+    expect(res.headers["content-length"]).toBe(String(bytes.length));
+    expect((res.body as Buffer).equals(bytes)).toBe(true);
+  });
+
+  it("serves text files as UTF-8", async () => {
+    const session = await signUp("filetxt");
+    const id = await indexedDoc(session, txt(), "notes.txt", [{ text: "x", pageStart: null }]);
+    const res = await request(app).get(`${DOCS}/${id}/file`).set(authed(session));
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("text/plain; charset=utf-8");
+  });
+
+  it("returns 404 for another user's document and for malformed ids, 401 when signed out", async () => {
+    const owner = await signUp("fileowner");
+    const intruder = await signUp("fileintruder");
+    const id = await indexedDoc(owner, pdf(), "private.pdf", [{ text: "x", pageStart: 1 }]);
+
+    expect((await request(app).get(`${DOCS}/${id}/file`).set(authed(intruder))).status).toBe(404);
+    expect((await request(app).get(`${DOCS}/nope/file`).set(authed(owner))).status).toBe(404);
+    expect((await request(app).get(`${DOCS}/${id}/file`)).status).toBe(401);
+  });
+
+  it("returns 409 until the document is indexed", async () => {
+    const session = await signUp("filequeued");
+    const created = await upload(app, session, pdf(), "queued.pdf");
+    const res = await request(app)
+      .get(`${DOCS}/${created.body.document.id}/file`)
+      .set(authed(session));
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("INVALID_STATE");
+  });
+
+  it("returns 503 when storage cannot be read", async () => {
+    const session = await signUp("filebroken");
+    const id = await indexedDoc(session, pdf(), "a.pdf", [{ text: "x", pageStart: 1 }]);
+    const broken = {
+      stream: async () => {
+        throw new Error("storage down");
+      },
+    } as unknown as Storage;
+    const failing = infra.makeApp("file-no-storage", {}, { storage: broken });
+
+    const res = await request(failing).get(`${DOCS}/${id}/file`).set(authed(session));
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("STORAGE_UNAVAILABLE");
+  });
+});
+
+describe("GET /:id/pages", () => {
+  it("rebuilds page text from the chunks without the repeated overlap", async () => {
+    const session = await signUp("pages");
+    const id = await indexedDoc(
+      session,
+      pdf(),
+      "paged.pdf",
+      [
+        { text: "Page one opens here. It ends with a shared sentence.", pageStart: 1 },
+        { text: "It ends with a shared sentence. Then more of page one.", pageStart: 1 },
+        { text: "Page two stands alone.", pageStart: 2 },
+      ],
+      2,
+    );
+
+    const res = await request(app).get(`${DOCS}/${id}/pages`).set(authed(session));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      pages: [
+        {
+          page: 1,
+          text: "Page one opens here. It ends with a shared sentence. Then more of page one.",
+        },
+        { page: 2, text: "Page two stands alone." },
+      ],
+      total: 2,
+      nextOffset: null,
+    });
+  });
+
+  it("only reads the active version's chunks", async () => {
+    const session = await signUp("pagesversion");
+    const id = await indexedDoc(session, pdf(), "v.pdf", [{ text: "Current text.", pageStart: 1 }]);
+    await DocumentChunk.create({
+      documentId: id,
+      userId: session.userId,
+      ingestionVersion: 2,
+      chunkIndex: 0,
+      text: "Unfinished retry text.",
+      pageStart: 1,
+      pageEnd: 1,
+      tokenCount: 5,
+      contentHash: unique(),
+    });
+    const res = await request(app).get(`${DOCS}/${id}/pages`).set(authed(session));
+    expect(res.body.pages).toEqual([{ page: 1, text: "Current text." }]);
+  });
+
+  it("pages through long documents with offset and limit", async () => {
+    const session = await signUp("pagespaging");
+    const chunks = Array.from({ length: 5 }, (_, i) => ({
+      text: `Content of page ${i + 1}.`,
+      pageStart: i + 1,
+    }));
+    const id = await indexedDoc(session, pdf(), "five.pdf", chunks, 5);
+
+    const first = await request(app).get(`${DOCS}/${id}/pages?limit=2`).set(authed(session));
+    expect(first.body.pages.map((p: { page: number }) => p.page)).toEqual([1, 2]);
+    expect(first.body).toMatchObject({ total: 5, nextOffset: 2 });
+
+    const last = await request(app)
+      .get(`${DOCS}/${id}/pages?offset=4&limit=2`)
+      .set(authed(session));
+    expect(last.body.pages.map((p: { page: number }) => p.page)).toEqual([5]);
+    expect(last.body.nextOffset).toBeNull();
+  });
+
+  it("returns formats without pages as one page", async () => {
+    const session = await signUp("pagesdocx");
+    const id = await indexedDoc(session, docx(), "memo.docx", [
+      { text: "Opening paragraph.", pageStart: null },
+      { text: "Closing paragraph.", pageStart: null },
+    ]);
+    const res = await request(app).get(`${DOCS}/${id}/pages`).set(authed(session));
+    expect(res.body.pages).toEqual([{ page: 1, text: "Opening paragraph.\n\nClosing paragraph." }]);
+  });
+
+  it("validates the query and caps the page size at 200", async () => {
+    const session = await signUp("pagesquery");
+    const id = await indexedDoc(session, pdf(), "q.pdf", [{ text: "x", pageStart: 1 }]);
+    for (const query of ["limit=201", "limit=0", "offset=-1", "offset=abc"]) {
+      const res = await request(app).get(`${DOCS}/${id}/pages?${query}`).set(authed(session));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("returns 404 for another user's document and 409 before indexing", async () => {
+    const owner = await signUp("pagesowner");
+    const intruder = await signUp("pagesintruder");
+    const id = await indexedDoc(owner, pdf(), "p.pdf", [{ text: "x", pageStart: 1 }]);
+    expect((await request(app).get(`${DOCS}/${id}/pages`).set(authed(intruder))).status).toBe(404);
+
+    const queued = await upload(app, owner, txt(), "queued.txt");
+    const res = await request(app)
+      .get(`${DOCS}/${queued.body.document.id}/pages`)
+      .set(authed(owner));
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("chunk count and progress", () => {
+  it("starts with no chunk count and no progress", async () => {
+    const session = await signUp("fresh");
+    const created = await upload(app, session, txt(), "fresh.txt");
+    expect(created.body.document.chunkCount).toBeNull();
+    expect(created.body.document).not.toHaveProperty("progress");
+  });
+
+  it("shows the worker's progress in the detail, list and status responses", async () => {
+    const session = await signUp("progress");
+    const created = await upload(app, session, txt(), "busy.txt");
+    const id = created.body.document.id as string;
+    await Document.updateOne(
+      { _id: id },
+      {
+        $set: {
+          status: DOCUMENT_STATUS.PROCESSING,
+          chunkCount: 12,
+          progress: { stage: "embedding", percent: 60 },
+        },
+      },
+    );
+
+    const expected = { chunkCount: 12, progress: { stage: "embedding", percent: 60 } };
+    const detail = await request(app).get(`${DOCS}/${id}`).set(authed(session));
+    expect(detail.body.document).toMatchObject(expected);
+    const list = await request(app).get(DOCS).set(authed(session));
+    expect(list.body.documents[0]).toMatchObject(expected);
+    const status = await request(app).get(`${DOCS}/${id}/status`).set(authed(session));
+    expect(status.body).toMatchObject(expected);
+  });
+
+  it("hides leftover progress once the document is no longer processing", async () => {
+    const session = await signUp("done");
+    const id = await indexedDoc(session, txt(), "done.txt", [{ text: "x", pageStart: null }]);
+    await Document.updateOne(
+      { _id: id },
+      { $set: { progress: { stage: "indexing", percent: 95 } } },
+    );
+    const res = await request(app).get(`${DOCS}/${id}`).set(authed(session));
+    expect(res.body.document.chunkCount).toBe(1);
+    expect(res.body.document).not.toHaveProperty("progress");
+  });
+
+  it("clears progress when a document is queued again", async () => {
+    const session = await signUp("requeue");
+    const created = await upload(app, session, txt(), "again.txt");
+    const id = created.body.document.id as string;
+    await Document.updateOne(
+      { _id: id },
+      { $set: { status: DOCUMENT_STATUS.FAILED, progress: { stage: "parsing", percent: 5 } } },
+    );
+    const retry = await request(app)
+      .post(`${DOCS}/${id}/retry`)
+      .set(authed(session))
+      .set("x-csrf-token", session.csrf);
+    expect(retry.status).toBe(202);
+    expect(retry.body.document).not.toHaveProperty("progress");
+    expect((await Document.findById(id))?.progress).toBeNull();
+  });
+});
+
+describe("GET /stats", () => {
+  it("sums the caller's documents, counting pages and chunks only once indexed", async () => {
+    const session = await signUp("stats");
+    const other = await signUp("statsother");
+    const a = pdf();
+    const b = pdf();
+    await indexedDoc(session, a, "a.pdf", [{ text: "x", pageStart: 1 }], 7);
+    await indexedDoc(
+      session,
+      b,
+      "b.pdf",
+      [
+        { text: "x", pageStart: 1 },
+        { text: "y", pageStart: 2 },
+      ],
+      3,
+    );
+    const queued = txt();
+    await upload(app, session, queued, "queued.txt");
+    const gone = await upload(app, session, txt(), "gone.txt");
+    await Document.updateOne(
+      { _id: gone.body.document.id },
+      { $set: { status: DOCUMENT_STATUS.DELETING } },
+    );
+    await indexedDoc(other, pdf(), "theirs.pdf", [{ text: "z", pageStart: 1 }], 50);
+
+    const res = await request(app).get(`${DOCS}/stats`).set(authed(session));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      documents: 3,
+      pagesIndexed: 10,
+      chunks: 3,
+      storageBytes: a.length + b.length + queued.length,
+    });
+  });
+
+  it("returns zeros for a new user and requires authentication", async () => {
+    const session = await signUp("statsempty");
+    const res = await request(app).get(`${DOCS}/stats`).set(authed(session));
+    expect(res.body).toEqual({ documents: 0, pagesIndexed: 0, chunks: 0, storageBytes: 0 });
+    expect((await request(app).get(`${DOCS}/stats`)).status).toBe(401);
   });
 });

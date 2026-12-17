@@ -118,6 +118,49 @@ describe("indexer: success", () => {
     expect(run?.finishedAt).toBeTruthy();
   });
 
+  it("reports rising embedding progress, then clears it and records the chunk count", async () => {
+    const seeded = await chunked();
+    const seen: { stage: string; percent: number }[] = [];
+    const { embedder } = makeEmbedder({
+      onCall: async () => {
+        const doc = await Document.findById(seeded.documentId).lean();
+        if (doc?.progress) seen.push({ stage: doc.progress.stage, percent: doc.progress.percent });
+      },
+    });
+    await indexerWith(embedder, 2)(fakeJob(seeded.data));
+
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.every((p) => p.stage === "embedding")).toBe(true);
+    expect(seen[0]?.percent).toBe(25);
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i]!.percent).toBeGreaterThan(seen[i - 1]!.percent);
+    }
+    expect(seen.at(-1)!.percent).toBeLessThan(95);
+
+    const doc = await Document.findById(seeded.documentId);
+    expect(doc?.progress).toBeNull();
+    expect(doc?.chunkCount).toBe(await chunkCountOf(seeded));
+  });
+
+  it("does not let a stale attempt overwrite the progress of the current one", async () => {
+    const seeded = await chunked();
+    // A retry starts version 2 while version 1 is in the middle of embedding.
+    const { embedder } = makeEmbedder({
+      onCall: async (call) => {
+        if (call !== 1) return;
+        await Document.updateOne(
+          { _id: seeded.documentId },
+          { $set: { ingestionVersion: 2, progress: { stage: "parsing", percent: 5 } } },
+        );
+      },
+    });
+    const result = await indexerWith(embedder, 2)(fakeJob(seeded.data));
+
+    expect(result).toEqual({ status: "skipped", reason: "superseded" });
+    const doc = await Document.findById(seeded.documentId).lean();
+    expect(doc?.progress).toEqual({ stage: "parsing", percent: 5 });
+  });
+
   it("only ever finds points for the user they belong to", async () => {
     const seeded = await chunked();
     await indexerWith(makeEmbedder().embedder)(fakeJob(seeded.data));
