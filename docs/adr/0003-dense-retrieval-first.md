@@ -19,5 +19,5 @@ Add BM25 and RRF only after an evaluation set gives a baseline to compare agains
 - One index to keep consistent, and one embedding call per question.
 - Questions about rare identifiers may miss the right chunk. The answer is then "couldn't find", not
   an invented one (ADR 0002).
-- The evaluation does not exist yet: `apps/evaluator` is a placeholder. It comes before any tuning.
+- The evaluation does not exist yet. It comes before any tuning.
 - The collection name contains the model and dimensions, so changing either starts a clean index.

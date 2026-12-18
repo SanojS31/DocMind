@@ -1,10 +1,12 @@
 # Velox
 
-[![CI](https://github.com/SanojS31/DocMind/actions/workflows/ci.yml/badge.svg)](https://github.com/SanojS31/DocMind/actions/workflows/ci.yml)
+[![CI](https://github.com/SanojS31/Velox/actions/workflows/ci.yml/badge.svg)](https://github.com/SanojS31/Velox/actions/workflows/ci.yml)
 
 Ask questions about your documents and get answers backed by verified, clickable quotes.
 
 <img src="docs/screenshots/chat-split-view.png" alt="A PDF next to the chat, with the cited passage highlighted on the page" width="100%">
+
+<!-- demo.gif -->
 
 ## What makes it different
 
@@ -17,6 +19,13 @@ Ask questions about your documents and get answers backed by verified, clickable
 | Library with real page thumbnails                                  | Sign-in with interactive crystal                                |
 | ------------------------------------------------------------------ | --------------------------------------------------------------- |
 | ![Library with real page thumbnails](docs/screenshots/library.png) | ![Sign-in with interactive crystal](docs/screenshots/login.png) |
+
+## Engineering challenges
+
+- **Verifying quotes mid-stream.** A `[[n|"quote"]]` marker can be split across any number of stream chunks, and models also group several in one pair of brackets, drop a bracket or use curly quotes. [The parser](packages/ai-rag/src/citations.ts) holds back only an unfinished marker, accepts the malformed forms, checks each quote against its source, and removes marker syntax that still makes no sense.
+- **Citing the right page.** A chunk can run over a page break, so the page it starts on is not always the page the quote is on. [The chunker](packages/ai-rag/src/chunker.ts) records which characters of a chunk came from which page, and [the verifier](packages/ai-rag/src/citations.ts) maps the quote's offset in the chunk to a page.
+- **Highlighting across pdf.js text spans.** pdf.js splits a page into many small spans, so one quote can cross several spans, lines or table cells, with different spacing and hyphenation from the stored text. [The matcher](apps/web/src/lib/viewer/quote-match.ts) compares the joined text without spaces, hyphens and table markup, then maps the match back to an exact range in each span.
+- **Rebuilding text from overlapping chunks.** DOCX and TXT files are shown as text put back together from their chunks, which can repeat the end of the previous chunk and a table's column names. [The page builder](apps/api/src/modules/documents/pages.ts) finds the longest overlap that starts and ends on a word boundary and removes it, along with any column names repeated before it.
 
 ## Architecture
 
@@ -120,8 +129,8 @@ The library shows the current stage (parsing, chunking, embedding, indexing) wit
 You need Node.js 22.12 or newer, pnpm (`corepack enable`), Docker, and a [Gemini API key](https://aistudio.google.com/apikey).
 
 ```bash
-git clone https://github.com/SanojS31/DocMind.git
-cd DocMind
+git clone https://github.com/SanojS31/Velox.git
+cd Velox
 pnpm install
 cp .env.example .env
 ```
@@ -144,8 +153,8 @@ Open <http://localhost:3000> and create an account.
 ## Testing
 
 ```bash
-pnpm test:unit   # 253 tests, no services needed
-pnpm test:int    # 120 tests, needs pnpm infra:up and .env
+pnpm test:unit   # 262 tests, no services needed
+pnpm test:int    # 121 tests, needs pnpm infra:up and .env
 pnpm typecheck
 pnpm lint
 ```
@@ -162,7 +171,6 @@ apps/
   api/         Express API: auth, documents, chat. Also starts the worker
   web/         Next.js front end
   worker/      Ingestion, cleanup and janitor jobs
-  evaluator/   Placeholder for retrieval and answer evaluation
 packages/
   ai-rag/      Chunker, embeddings, retriever, prompt, citation verification, generator
   core/        Mongoose models and the Redis, BullMQ, S3 and Qdrant clients
@@ -185,9 +193,15 @@ docs/adr/      Architecture decision records
 - Chat history is not saved, so reloading the page clears it. Each question is also answered on its own, without the earlier ones.
 - A chat covers one document at a time.
 - Files are the only source. Adding a document by URL is planned.
+- A sentence can still appear without a citation when its quote fails verification. The quote is removed, but the sentence stays.
+- The section name on a citation comes from where its chunk starts, not from where the quote is, so it can name an earlier section.
 - There is no retrieval or answer-quality evaluation yet. Hybrid search waits for it.
 - Gemini's free tier has its own rate limits. Indexing retries and slows down, while a chat answer fails with an error.
 
 ## License
 
 [MIT](LICENSE)
+
+## Author
+
+Sanoj S · [LinkedIn](https://linkedin.com/in/sanoj-s/) · [GitHub](https://github.com/SanojS31)
