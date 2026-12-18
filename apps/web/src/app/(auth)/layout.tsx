@@ -5,7 +5,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { PageTransition } from "@/components/layout/page-transition";
 import { CrystalOrb } from "@/components/visual/crystal/crystal-orb";
-import { CrystalTile } from "@/components/visual/crystal/crystal-tile";
 
 const DESKTOP = "(min-width: 1024px)";
 
@@ -48,7 +47,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
       <aside className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-neutral-950 p-10 lg:flex">
         <span className="text-lg font-semibold tracking-tight text-white">Velox</span>
         <div className="flex flex-1 items-center justify-center">
-          {isDesktop && <CrystalOrb size={440} />}
+          {isDesktop && <CrystalOrb tone="dark-bg" size={440} />}
         </div>
         <div>
           <p className="text-2xl font-semibold tracking-tight text-white">
@@ -62,7 +61,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
 
       <main className="flex flex-1 items-center justify-center bg-white px-4 py-12">
         <div className="w-full max-w-sm">
-          {isDesktop === false && <CrystalTile size={80} className="mb-8" />}
+          {isDesktop === false && <CrystalOrb tone="light-bg" size={80} className="mb-8" />}
           <PageTransition>{children}</PageTransition>
         </div>
       </main>

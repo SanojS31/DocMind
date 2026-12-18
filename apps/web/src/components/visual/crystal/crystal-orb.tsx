@@ -7,6 +7,9 @@ import type { CrystalQuality } from "./crystal-scene";
 
 const CrystalScene = dynamic(() => import("./crystal-scene"), { ssr: false });
 
+/** The page colour the orb sits on: clear glass for dark pages, smoked glass for white ones. */
+export type CrystalTone = "dark-bg" | "light-bg";
+
 type Capability = CrystalQuality | "none";
 
 function detectCapability(): Capability {
@@ -38,12 +41,13 @@ function StaticCrystal() {
 }
 
 interface CrystalOrbProps {
+  tone: CrystalTone;
   /** Width and height in CSS pixels. */
   size: number;
   className?: string;
 }
 
-export function CrystalOrb({ size, className = "" }: CrystalOrbProps) {
+export function CrystalOrb({ tone, size, className = "" }: CrystalOrbProps) {
   const reducedMotion = useReducedMotion() ?? false;
   const [capability, setCapability] = useState<Capability | null>(null);
 
@@ -66,7 +70,7 @@ export function CrystalOrb({ size, className = "" }: CrystalOrbProps) {
       {capability === "none" ? (
         <StaticCrystal />
       ) : capability ? (
-        <CrystalScene quality={capability} size={size} reducedMotion={reducedMotion} />
+        <CrystalScene tone={tone} quality={capability} size={size} reducedMotion={reducedMotion} />
       ) : null}
     </div>
   );

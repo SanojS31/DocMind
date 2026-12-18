@@ -5,6 +5,7 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { Environment, Lightformer, MeshTransmissionMaterial } from "@react-three/drei";
 import { Quaternion, Vector3, type Mesh } from "three";
 import { createCrystalGeometry } from "./crystal-geometry";
+import type { CrystalTone } from "./crystal-orb";
 import { createGlassBackdrop } from "./glass-backdrop";
 
 export type CrystalQuality = "high" | "low";
@@ -32,17 +33,29 @@ const THROW_WINDOW_MS = 80;
 const Y_AXIS = new Vector3(0, 1, 0);
 const X_AXIS = new Vector3(1, 0, 0);
 
+const GLASS = {
+  "dark-bg": { color: "#f5f5f5", attenuationColor: "#ffffff", thickness: 1.2 },
+  // Smoked: clear glass would vanish on a white page.
+  "light-bg": {
+    color: "#e5e5e5",
+    attenuationColor: "#3a3a3a",
+    attenuationDistance: 0.6,
+    thickness: 0.08,
+  },
+} as const;
+
+/** Low quality swaps the glass for polished metal, which needs no refraction pass. */
+const METAL = { "dark-bg": "#ffffff", "light-bg": "#8c8c8c" } as const;
+
 /** The refraction buffer is re-rendered every frame, so small orbs get a small one. */
-function Glass({ resolution }: { resolution: number }) {
-  const backdrop = useMemo(() => createGlassBackdrop(), []);
+function Glass({ tone, resolution }: { tone: CrystalTone; resolution: number }) {
+  const backdrop = useMemo(() => createGlassBackdrop(tone), [tone]);
   useEffect(() => () => backdrop.dispose(), [backdrop]);
   return (
     <MeshTransmissionMaterial
       background={backdrop}
-      color="#f5f5f5"
-      attenuationColor="#ffffff"
+      {...GLASS[tone]}
       transmission={1}
-      thickness={1.2}
       roughness={0.02}
       ior={1.5}
       clearcoat={1}
@@ -59,11 +72,13 @@ function Glass({ resolution }: { resolution: number }) {
 }
 
 function Crystal({
+  tone,
   quality,
   resolution,
   spin,
   idle,
 }: {
+  tone: CrystalTone;
   quality: CrystalQuality;
   resolution: number;
   spin: RefObject<Spin>;
@@ -104,16 +119,41 @@ function Crystal({
   return (
     <mesh ref={mesh} geometry={geometry} rotation={[0.35, 0.6, 0]}>
       {quality === "high" ? (
-        <Glass resolution={resolution} />
+        <Glass tone={tone} resolution={resolution} />
       ) : (
-        <meshPhysicalMaterial color="#ffffff" metalness={1} roughness={0.1} flatShading />
+        <meshPhysicalMaterial color={METAL[tone]} metalness={1} roughness={0.1} flatShading />
       )}
     </mesh>
   );
 }
 
+/** A white room with black strips, so facet edges read as dark lines on a white page. */
+function LightStudio() {
+  return (
+    <Environment resolution={256} environmentIntensity={2}>
+      <color attach="background" args={["#a3a3a3"]} />
+      {/* Bright and black strips side by side: neighbouring facets land on one or the other. */}
+      {[-3, -1, 1, 3].map((x) => (
+        <group key={x}>
+          <Lightformer color="#000000" position={[x, 0, 4]} scale={[0.6, 8, 1]} />
+          <Lightformer intensity={4} position={[x + 1, 0, 4]} scale={[0.5, 8, 1]} />
+          <Lightformer color="#000000" position={[x, 0, -4]} scale={[0.8, 8, 1]} />
+        </group>
+      ))}
+      {[-4, 4].map((x) => (
+        <group key={x}>
+          <Lightformer color="#000000" position={[x, 0, 1]} scale={[1.2, 8, 1]} />
+          <Lightformer color="#000000" position={[x, 0, -1.6]} scale={[0.8, 8, 1]} />
+        </group>
+      ))}
+      <Lightformer color="#000000" position={[0, -4, 0]} scale={[8, 3, 1]} />
+      <Lightformer intensity={4} position={[0, 4, 1]} scale={[6, 3, 1]} />
+    </Environment>
+  );
+}
+
 /** A white photo studio around the crystal, so every facet has something bright to reflect. */
-function Studio() {
+function DarkStudio() {
   return (
     // three ignores a material's envMapIntensity for scene lighting, so the boost is set here.
     <Environment resolution={256} environmentIntensity={2.5}>
@@ -136,10 +176,12 @@ function Studio() {
 }
 
 export default function CrystalScene({
+  tone,
   quality,
   size,
   reducedMotion,
 }: {
+  tone: CrystalTone;
   quality: CrystalQuality;
   size: number;
   reducedMotion: boolean;
@@ -215,12 +257,13 @@ export default function CrystalScene({
         aria-hidden
       >
         <Crystal
+          tone={tone}
           quality={quality}
           resolution={size <= 160 ? 256 : 1024}
           spin={spin}
           idle={!reducedMotion}
         />
-        <Studio />
+        {tone === "light-bg" ? <LightStudio /> : <DarkStudio />}
       </Canvas>
     </div>
   );

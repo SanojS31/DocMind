@@ -11,7 +11,7 @@ import type { ViewerTarget } from "@/lib/viewer/highlight";
 import { DocumentViewer, ViewerButton } from "@/components/viewer/document-viewer";
 import { SplitView } from "@/components/viewer/split-view";
 import { ViewerSheet } from "@/components/viewer/viewer-sheet";
-import { CrystalTile } from "@/components/visual/crystal/crystal-tile";
+import { CrystalOrb } from "@/components/visual/crystal/crystal-orb";
 import { ChatInput } from "./chat-input";
 import { MessageList } from "./message-list";
 
@@ -100,7 +100,7 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
       <div className="min-h-0 flex-1 overflow-y-auto scroll-smooth px-4 pt-6 sm:px-6">
         {messages.length === 0 ? (
           <div className="flex min-h-full flex-col items-center justify-center pb-6 text-center">
-            <CrystalTile size={120} className="mb-6" />
+            <CrystalOrb tone="light-bg" size={120} className="mb-6" />
             <h2 className="text-lg font-semibold tracking-tight text-neutral-950">
               Ask anything about this document
             </h2>

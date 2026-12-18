@@ -26,22 +26,29 @@ export function valueNoise3(x: number, y: number, z: number, seed = 0): number {
   return lerp(front, back, w) * 2 - 1;
 }
 
+/** How far vertices slide along the sphere, relative to its radius. */
+const SLIDE = 0.07;
+
 /**
- * A faceted crystal: a subdivided icosahedron whose vertices are pushed in and out by two octaves
- * of noise. The geometry is non-indexed, so the recomputed normals are per face and every facet
- * catches light on its own.
+ * A round, faceted crystal: a subdivided icosahedron whose vertices slide along the sphere, so the
+ * facets differ in size and angle while every corner stays at the same radius. The geometry is
+ * non-indexed, so the recomputed normals are per face and every facet catches light on its own.
  */
 export function createCrystalGeometry(seed = 7): BufferGeometry {
-  const geometry = new IcosahedronGeometry(1, 4);
+  const geometry = new IcosahedronGeometry(1, 3);
   const position = geometry.getAttribute("position");
   const p = new Vector3();
+  const slide = new Vector3();
 
   for (let i = 0; i < position.count; i++) {
     p.fromBufferAttribute(position, i);
-    const n =
-      valueNoise3(p.x * 1.3, p.y * 1.3, p.z * 1.3, seed) * 0.55 +
-      valueNoise3(p.x * 4.3, p.y * 4.3, p.z * 4.3, seed + 1) * 0.45;
-    p.multiplyScalar(1 + n * 0.2);
+    const [x, y, z] = [p.x * 2.7, p.y * 2.7, p.z * 2.7];
+    slide.set(
+      valueNoise3(x, y, z, seed),
+      valueNoise3(x, y, z, seed + 1),
+      valueNoise3(x, y, z, seed + 2),
+    );
+    p.addScaledVector(slide, SLIDE).normalize();
     position.setXYZ(i, p.x, p.y, p.z);
   }
 
