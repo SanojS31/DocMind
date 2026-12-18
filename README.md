@@ -145,7 +145,7 @@ pnpm dev:api
 The worker starts with the API, so there is nothing else to run for ingestion. In a second terminal:
 
 ```bash
-pnpm --filter @docmind/web dev
+pnpm dev:web
 ```
 
 Open <http://localhost:3000> and create an account.

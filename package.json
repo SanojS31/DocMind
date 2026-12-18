@@ -17,6 +17,7 @@
     "infra:logs": "docker compose logs -f",
     "infra:reset": "docker compose down -v",
     "dev:api": "pnpm --filter @docmind/api dev",
+    "dev:web": "pnpm --filter @docmind/web dev",
     "test:unit": "vitest run .unit.test",
     "test:int": "vitest run .int.test"
   },
