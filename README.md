@@ -6,7 +6,7 @@ Ask questions about your documents and get answers backed by verified, clickable
 
 <img src="docs/screenshots/chat-split-view.png" alt="A PDF next to the chat, with the cited passage highlighted on the page" width="100%">
 
-<!-- demo.gif -->
+<img src="docs/demo.gif" alt="Opening a PDF from the library, asking a question, and clicking citations to highlight the matching table rows" width="100%">
 
 ## What makes it different
 
