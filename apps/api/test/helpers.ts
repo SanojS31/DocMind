@@ -4,8 +4,6 @@ import type { Response } from "supertest";
 import type { Generator, Retriever } from "@docmind/ai-rag";
 import {
   connectMongo,
-  createCleanupQueue,
-  createIngestionQueue,
   createRedis,
   createStorage,
   disconnectMongo,
@@ -18,6 +16,7 @@ import {
 import { createApp } from "../src/app.js";
 import { buildConfig, loadRootEnv, type Config } from "../src/config.js";
 import { createLogger } from "../src/lib/logger.js";
+import { createQueues } from "../src/lib/queues.js";
 import { createLimiters } from "../src/middleware/rate-limit.js";
 
 type ConfigOverrides = Omit<Partial<Config>, "rateLimit"> & {
@@ -44,6 +43,18 @@ export interface TestInfra {
   close(): Promise<void>;
 }
 
+/** Tests wipe their queues when they finish, so never hand them the ones a real worker uses. */
+export function createPrivateQueues(config: Config): ReturnType<typeof createQueues> {
+  const queues = createQueues(config);
+  const prefix = config.worker.queuePrefix;
+  for (const queue of Object.values(queues)) {
+    if (!prefix || queue.opts.prefix !== prefix) {
+      throw new Error("The test queues ignore QUEUE_PREFIX and would share the real ones");
+    }
+  }
+  return queues;
+}
+
 /**
  * Connects to the real MongoDB and Redis from `pnpm infra:up` (credentials come from the root .env).
  * Each run uses its own throw-away database and Redis key prefix.
@@ -59,6 +70,10 @@ export async function startTestInfra(): Promise<TestInfra> {
     MONGO_DB: `docmind_test_${runId}`,
     JWT_ACCESS_SECRET: "integration-test-secret-integration-test-1234",
     WEB_ORIGIN: "http://localhost:3000",
+    // Gemini is always faked, so make sure a real key can never be used by accident.
+    GEMINI_API_KEY: "not-a-real-key",
+    // A private BullMQ prefix keeps test jobs away from any real worker running against the same Redis.
+    QUEUE_PREFIX: `bull-test-${runId}`,
   });
 
   try {
@@ -80,10 +95,7 @@ export async function startTestInfra(): Promise<TestInfra> {
   } catch {
     throw new Error("Cannot reach object storage. Start the services first with: pnpm infra:up");
   }
-  // A private BullMQ prefix keeps test jobs away from any real worker running against the same Redis.
-  const queuePrefix = `bull-test-${runId}`;
-  const queue = createIngestionQueue(base.redisUrl, { prefix: queuePrefix });
-  const cleanupQueue = createCleanupQueue(base.redisUrl, { prefix: queuePrefix });
+  const { queue, cleanupQueue } = createPrivateQueues(base);
 
   const logger = createLogger(base);
   return {

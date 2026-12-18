@@ -2,8 +2,11 @@
 export interface PdfLine {
   text: string;
   size?: number;
-  /** Table-style line: several pieces of text at exact horizontal positions. Replaces `text`. */
-  cells?: { text: string; x: number }[];
+  /**
+   * Table-style line: several pieces of text at exact horizontal positions, optionally moved up by `dy`
+   * points. Replaces `text`.
+   */
+  cells?: { text: string; x: number; dy?: number }[];
   /** Extra vertical space before this line, in points. */
   gapBefore?: number;
 }
@@ -32,10 +35,10 @@ export function buildPdf(pages: PdfLine[][]): Buffer {
     for (const line of lines) {
       const size = line.size ?? 11;
       y -= (line.gapBefore ?? 0) + size * 1.4;
-      const pieces = line.cells ?? [{ text: line.text, x: 72 }];
+      const pieces: NonNullable<PdfLine["cells"]> = line.cells ?? [{ text: line.text, x: 72 }];
       for (const piece of pieces) {
         ops.push(
-          `BT /F1 ${size} Tf 1 0 0 1 ${piece.x.toFixed(1)} ${y.toFixed(1)} Tm (${escapePdf(piece.text)}) Tj ET`,
+          `BT /F1 ${size} Tf 1 0 0 1 ${piece.x.toFixed(1)} ${(y + (piece.dy ?? 0)).toFixed(1)} Tm (${escapePdf(piece.text)}) Tj ET`,
         );
       }
     }

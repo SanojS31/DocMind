@@ -40,6 +40,11 @@ async function signUp(name: string): Promise<Session> {
   return { cookies, csrf: res.body.csrfToken as string, userId: res.body.user.id as string };
 }
 
+const authed = (session: Session) => ({
+  Cookie: cookieHeader(session.cookies),
+  "x-csrf-token": session.csrf,
+});
+
 function parseSSE(body: string): ChatEvent[] {
   return body
     .split("\n\n")
@@ -90,6 +95,7 @@ beforeAll(async () => {
     authPerIp: { points: 100_000, durationSeconds: 900, blockSeconds: 0 },
     loginPerAccount: infra.config.rateLimit.loginPerAccount,
     uploadPerUser: { points: 100_000, durationSeconds: 900, blockSeconds: 0 },
+    chatPerUser: { points: 100_000, durationSeconds: 60, blockSeconds: 0 },
   };
   app = infra.makeApp(
     "chat",
@@ -112,15 +118,59 @@ describe("POST /api/v1/chat", () => {
 
   it("returns 400 with missing fields", async () => {
     const session = await signUp("chat-val");
-    const res = await request(app).post(CHAT).set("Cookie", cookieHeader(session.cookies)).send({});
+    const res = await request(app).post(CHAT).set(authed(session)).send({});
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a question without a matching CSRF header, before streaming", async () => {
+    const session = await signUp("chat-csrf");
+    const body = { documentId: "000000000000000000000000", question: "hello?" };
+    const cookie = cookieHeader(session.cookies);
+
+    const missing = await request(app).post(CHAT).set("Cookie", cookie).send(body);
+    const wrong = await request(app)
+      .post(CHAT)
+      .set({ Cookie: cookie, "x-csrf-token": "not-the-token" })
+      .send(body);
+
+    for (const res of [missing, wrong]) {
+      expect(res.status).toBe(403);
+      expect(res.headers["content-type"]).toContain("application/json");
+      expect(res.body.error.code).toBe("CSRF_INVALID");
+    }
+  });
+
+  it("limits questions per user with a 429 and Retry-After, before streaming", async () => {
+    const limited = infra.makeApp(
+      "chat-limit",
+      { rateLimit: { chatPerUser: { points: 2, durationSeconds: 60, blockSeconds: 0 } } },
+      { retriever: fakeRetriever, generator: fakeGenerator },
+    );
+    const [first, second] = [await signUp("chat-rate-a"), await signUp("chat-rate-b")];
+    const ask = (session: Session) =>
+      request(limited)
+        .post(CHAT)
+        .set(authed(session))
+        .send({ documentId: "000000000000000000000000", question: "hello?" });
+
+    expect((await ask(first)).status).toBe(200);
+    expect((await ask(first)).status).toBe(200);
+    const blocked = await ask(first);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers["content-type"]).toContain("application/json");
+    expect(blocked.body.error.code).toBe("RATE_LIMITED");
+    const retryAfter = Number(blocked.headers["retry-after"]);
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+
+    expect((await ask(second)).status).toBe(200);
   });
 
   it("streams error for a non-existent document", async () => {
     const session = await signUp("chat-404");
     const res = await request(app)
       .post(CHAT)
-      .set("Cookie", cookieHeader(session.cookies))
+      .set(authed(session))
       .send({ documentId: "000000000000000000000000", question: "hello?" });
 
     expect(res.headers["content-type"]).toContain("text/event-stream");
@@ -138,7 +188,7 @@ describe("POST /api/v1/chat", () => {
 
     const res = await request(app)
       .post(CHAT)
-      .set("Cookie", cookieHeader(session.cookies))
+      .set(authed(session))
       .send({ documentId: docId, question: "hello?" });
 
     expect(res.headers["content-type"]).toContain("text/event-stream");
@@ -167,7 +217,7 @@ describe("POST /api/v1/chat", () => {
 
     const res = await request(app)
       .post(CHAT)
-      .set("Cookie", cookieHeader(session.cookies))
+      .set(authed(session))
       .send({ documentId: docId, question: "When are refunds paid?" });
 
     expect(res.text).toContain("event: citation\n");
@@ -204,7 +254,7 @@ describe("POST /api/v1/chat", () => {
 
     const res = await request(app)
       .post(CHAT)
-      .set("Cookie", cookieHeader(session.cookies))
+      .set(authed(session))
       .send({ documentId: docId, question: "hello?" });
 
     expect(parseSSE(res.text)).toEqual([

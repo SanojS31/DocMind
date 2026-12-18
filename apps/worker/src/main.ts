@@ -1,4 +1,3 @@
-import { Worker } from "bullmq";
 import { createGeminiEmbedder } from "@docmind/ai-rag";
 import {
   connectMongo,
@@ -6,19 +5,17 @@ import {
   createStorage,
   createVectorStore,
   disconnectMongo,
-  redisConnectionOptions,
 } from "@docmind/core";
-import { CLEANUP_QUEUE, type CleanupJobData } from "@docmind/shared";
-import { createCleaner } from "./cleaner.js";
 import { buildWorkerConfig, loadRootEnv } from "./config.js";
 import { createJanitor } from "./janitor.js";
 import { createLogger } from "./logger.js";
-import { createIngestionWorker } from "./worker.js";
+import { createCleanupWorker, createIngestionWorker } from "./worker.js";
 
 async function main(): Promise<void> {
   loadRootEnv();
   const config = buildWorkerConfig();
   const logger = createLogger(config);
+  for (const warning of config.envWarnings) logger.warn(warning);
 
   const { apiKey, model, dimensions, batchSize } = config.embedding;
   if (!apiKey) {
@@ -40,17 +37,7 @@ async function main(): Promise<void> {
   const embedder = createGeminiEmbedder({ apiKey, model, dimensions, batchSize });
 
   const worker = createIngestionWorker({ config, storage, logger, embedder, vectors });
-
-  const cleaner = createCleaner({ vectors, storage, logger });
-  const cleanupWorker = new Worker<CleanupJobData>(CLEANUP_QUEUE, async (job) => cleaner(job), {
-    connection: redisConnectionOptions(config.redisUrl),
-    prefix: config.queuePrefix,
-    concurrency: 1,
-  });
-  cleanupWorker.on("failed", (job, err) => {
-    logger.warn({ jobId: job?.id, error: err.message }, "cleanup job failed");
-  });
-  cleanupWorker.on("error", (err) => logger.error({ err }, "cleanup worker error"));
+  const cleanupWorker = createCleanupWorker({ config, storage, logger, vectors });
 
   const ingestionQueue = createIngestionQueue(config.redisUrl, { prefix: config.queuePrefix });
   const janitor = createJanitor({

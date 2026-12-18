@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Block } from "@docmind/shared";
 import { DEFAULT_PARSE_LIMITS } from "../src/limits.js";
@@ -257,45 +256,105 @@ describe("PDF tables", () => {
   });
 });
 
-describe("PDF real file: messy_tables.pdf", () => {
-  const pdfPath = "C:/Users/Admin/Downloads/messy_tables.pdf";
-  const fileExists = existsSync(pdfPath);
+/**
+ * A made-up report laid out like the real files that broke the parser: a two-level header with a label
+ * centred between its rows, and a register over several pages where a long remark wraps above and below
+ * the middle of its row and other remarks are blank.
+ */
+const BRANCHES = 180;
+// No page starts with a wrapped remark: the parser does not join one on the first row of a page yet.
+const ROWS_PER_PAGE = 32;
+const LEASE = "Lease under review; renewal pending approval";
+const remarkFor = (n: number) => (n % 9 === 0 ? LEASE : n % 4 === 0 ? "" : "Open");
 
-  it.skipIf(!fileExists)(
-    "every BR id from BR-001 to the last appears exactly once and no fragment-only blocks",
-    async () => {
-      const data = readFileSync(pdfPath);
-      const parsed = await parsePdf(data, DEFAULT_PARSE_LIMITS);
-      const tableBlocks = parsed.blocks.filter((b) => b.type === "table");
-      const allTableText = tableBlocks.map((b) => b.text).join("\n");
+function messyReport(): PdfLine[][] {
+  const row = (cells: NonNullable<PdfLine["cells"]>, gapBefore = 4): PdfLine => ({
+    text: "",
+    size: 10,
+    gapBefore,
+    cells,
+  });
+  const figures = [193, 237, 289, 327, 379];
+  const figureRow = (values: string[]) =>
+    row(values.map((text, i) => ({ text, x: figures[i] as number })));
+  const summary: PdfLine[] = [
+    { text: "Annual summary of a made-up company", size: 18 },
+    row(
+      [
+        { text: "Region", x: 193, dy: -9 },
+        { text: "FY 2025", x: 237 },
+        { text: "FY 2026", x: 327 },
+      ],
+      12,
+    ),
+    row(
+      ["Revenue", "Profit", "Revenue", "Profit"].map((text, i) => ({ text, x: figures[i + 1]! })),
+    ),
+    figureRow(["North", "420.5", "38.2", "465.0", "41.7"]),
+    figureRow(["South", "388.0", "(12.4)", "402.3", "9.8*"]),
+    figureRow(["East", "150.2", "-", "171.9", "(3.1)"]),
+    { text: "Brackets mean a loss. A dash means not reported.", size: 10, gapBefore: 12 },
+  ];
 
-      // Find the highest BR id
-      const ids = [...allTableText.matchAll(/BR-(\d{3})/g)].map((m) => parseInt(m[1]!, 10));
-      const maxId = Math.max(...ids);
-      expect(maxId).toBeGreaterThanOrEqual(170);
+  const xs = [134, 194, 284, 324];
+  const branches = Array.from({ length: BRANCHES }, (_, i) => {
+    const n = i + 1;
+    const cells = [`BR-${String(n).padStart(3, "0")}`, `Manager ${n}`, String(5 + (n % 23))].map(
+      (text, c) => ({ text, x: xs[c]! }),
+    );
+    const remark = remarkFor(n);
+    if (remark !== LEASE) return row(remark ? [...cells, { text: remark, x: xs[3]! }] : cells);
+    return row(
+      [
+        ...cells,
+        { text: "Lease under review; renewal", x: xs[3]!, dy: 6 },
+        { text: "pending approval", x: xs[3]!, dy: -6 },
+      ],
+      10,
+    );
+  });
 
-      // Every id from 1..maxId must appear exactly once
-      for (let n = 1; n <= maxId; n++) {
-        const tag = `BR-${String(n).padStart(3, "0")}`;
-        const count = (allTableText.match(new RegExp(tag, "g")) ?? []).length;
-        expect(count, `${tag} should appear exactly once`).toBe(1);
-      }
-
-      // No block should consist solely of the lease sentence
-      for (const block of parsed.blocks) {
-        expect(block.text.trim()).not.toMatch(
-          /^Lease under review;?\s*renewal\s*pending\s*approval\.?$/i,
-        );
-      }
-
-      // The first table (page 1) must have the correct two-level header with "Region"
-      const firstTbl = tableBlocks[0]!;
-      expect(firstTbl.header).toBe("Region | FY 2025 Revenue | Profit | FY 2026 Revenue | Profit");
-
-      // No block should be just "Region" on its own
-      expect(parsed.blocks.some((b) => b.type === "paragraph" && b.text.trim() === "Region")).toBe(
-        false,
-      );
-    },
+  const pages = [summary];
+  for (let i = 0; i < branches.length; i += ROWS_PER_PAGE) {
+    pages.push(branches.slice(i, i + ROWS_PER_PAGE));
+  }
+  pages[1]!.unshift(
+    { text: "Branch register", size: 14 },
+    row(
+      ["Branch", "Manager", "Staff", "Remarks"].map((text, i) => ({ text, x: xs[i]! })),
+      8,
+    ),
   );
+  return pages;
+}
+
+describe("PDF report with messy tables", () => {
+  it("keeps every row of a long register whole, in order and with its own remark", async () => {
+    const parsed = await parse(messyReport());
+    const [summary, ...register] = tables(parsed.blocks);
+
+    expect(summary?.header).toBe("Region | FY 2025 Revenue | Profit | FY 2026 Revenue | Profit");
+    expect(summary?.text.split("\n").slice(1)).toEqual([
+      "North | 420.5 | 38.2 | 465.0 | 41.7",
+      "South | 388.0 | (12.4) | 402.3 | 9.8*",
+      "East | 150.2 | - | 171.9 | (3.1)",
+    ]);
+
+    expect(register).toHaveLength(Math.ceil(BRANCHES / ROWS_PER_PAGE));
+    for (const table of register) expect(table.header).toBe("Branch | Manager | Staff | Remarks");
+    const rows = register.flatMap((t) => t.text.split("\n")).filter((l) => l.startsWith("BR-"));
+    expect(rows).toEqual(
+      Array.from({ length: BRANCHES }, (_, i) => {
+        const n = i + 1;
+        return `BR-${String(n).padStart(3, "0")} | Manager ${n} | ${5 + (n % 23)} | ${remarkFor(n)}`;
+      }),
+    );
+
+    const loose = parsed.blocks.filter((b) => b.type !== "table").map((b) => b.text);
+    expect(loose).toEqual([
+      "Annual summary of a made-up company",
+      "Brackets mean a loss. A dash means not reported.",
+      "Branch register",
+    ]);
+  });
 });

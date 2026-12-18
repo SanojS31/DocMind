@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { vectorCollectionName } from "@docmind/core";
+import { resolveDeprecatedEnv, vectorCollectionName } from "@docmind/core";
+import type { WorkerConfig } from "@docmind/worker/config";
 
 /** Loads the repository-level .env file if it exists. Variables already set in the environment win. */
 export function loadRootEnv(): void {
@@ -36,16 +37,20 @@ const envSchema = z.object({
 
   MAX_UPLOAD_MB: z.coerce.number().positive().default(10),
   MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(20),
+  CHAT_RATE_PER_MINUTE: z.coerce.number().int().positive().default(15),
 
   JWT_ACCESS_SECRET: z.string().min(32, "must be at least 32 characters"),
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
 
-  GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_API_KEY: z
+    .string("is required (get a key from Google AI Studio)")
+    .trim()
+    .min(1, "is required (get a key from Google AI Studio)"),
   QDRANT_URL: z.string().default("http://127.0.0.1:6333"),
   QDRANT_API_KEY: z.string().optional(),
   QDRANT_COLLECTION_PREFIX: z.string().default("docmind"),
-  GEMINI_EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
-  GEMINI_EMBEDDING_DIMS: z.coerce.number().int().default(768),
+  GEMINI_EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
+  GEMINI_EMBEDDING_DIMS: z.coerce.number().int().min(64).max(3072).default(768),
   GEMINI_CHAT_MODEL: z.string().default("gemini-3.5-flash-lite"),
 
   EMBED_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(16),
@@ -67,6 +72,8 @@ export interface RateRule {
 }
 
 export interface Config {
+  /** Messages about deprecated variables, logged at start-up. */
+  envWarnings: string[];
   env: "development" | "test" | "production";
   port: number;
   logLevel: string;
@@ -82,9 +89,14 @@ export interface Config {
   refreshReuseGraceSeconds: number;
   s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
   uploads: { maxBytes: number; maxDocsPerUser: number };
-  rateLimit: { authPerIp: RateRule; loginPerAccount: RateRule; uploadPerUser: RateRule };
+  rateLimit: {
+    authPerIp: RateRule;
+    loginPerAccount: RateRule;
+    uploadPerUser: RateRule;
+    chatPerUser: RateRule;
+  };
   gemini: {
-    apiKey?: string;
+    apiKey: string;
     embeddingModel: string;
     embeddingDimensions: number;
     chatModel: string;
@@ -101,7 +113,8 @@ export interface Config {
 }
 
 export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = envSchema.safeParse(env);
+  const resolved = resolveDeprecatedEnv(env);
+  const parsed = envSchema.safeParse(resolved.env);
   if (!parsed.success) {
     const lines = parsed.error.issues.map(
       (i) => `  - ${i.path.join(".") || "(env)"}: ${i.message}`,
@@ -123,6 +136,7 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
       : `redis://${e.REDIS_HOST}:${e.REDIS_PORT}`);
 
   return {
+    envWarnings: resolved.warnings,
     env: e.NODE_ENV,
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
@@ -152,6 +166,7 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
       authPerIp: { points: 30, durationSeconds: 15 * 60, blockSeconds: 0 },
       loginPerAccount: { points: 8, durationSeconds: 15 * 60, blockSeconds: 15 * 60 },
       uploadPerUser: { points: 20, durationSeconds: 60 * 60, blockSeconds: 0 },
+      chatPerUser: { points: e.CHAT_RATE_PER_MINUTE, durationSeconds: 60, blockSeconds: 0 },
     },
     gemini: {
       apiKey: e.GEMINI_API_KEY,
@@ -170,7 +185,7 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     worker: {
       concurrency: e.WORKER_CONCURRENCY,
-      queuePrefix: e.QUEUE_PREFIX,
+      queuePrefix: e.QUEUE_PREFIX || undefined,
       limits: {
         maxPdfPages: e.MAX_PDF_PAGES,
         maxTextChars: e.MAX_TEXT_CHARS,
@@ -187,5 +202,33 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env): Config {
         staleAfterMs: e.JANITOR_STALE_AFTER_MS,
       },
     },
+  };
+}
+
+/** The embedded worker runs on the API's own settings, so the two cannot disagree. */
+export function toWorkerConfig(config: Config): WorkerConfig {
+  return {
+    envWarnings: config.envWarnings,
+    env: config.env,
+    logLevel: config.logLevel,
+    mongoUrl: config.mongoUrl,
+    redisUrl: config.redisUrl,
+    queuePrefix: config.worker.queuePrefix,
+    concurrency: config.worker.concurrency,
+    s3: config.s3,
+    limits: config.worker.limits,
+    chunk: config.worker.chunk,
+    embedding: {
+      apiKey: config.gemini.apiKey,
+      model: config.gemini.embeddingModel,
+      dimensions: config.gemini.embeddingDimensions,
+      batchSize: config.worker.embeddingBatchSize,
+    },
+    qdrant: {
+      url: config.qdrant.url,
+      apiKey: config.qdrant.apiKey ?? "",
+      collection: config.qdrant.collection,
+    },
+    janitor: config.worker.janitor,
   };
 }

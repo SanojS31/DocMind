@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ERROR_CODES, isObjectId, type ChatEvent } from "@docmind/shared";
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
+import { requireCsrf } from "../../middleware/csrf.js";
+import { consumeOrThrow, type Limiters } from "../../middleware/rate-limit.js";
 import { requireAuth } from "../../middleware/require-auth.js";
 import type { ChatDeps } from "./chat.service.js";
 import { createChatService } from "./chat.service.js";
@@ -20,16 +22,18 @@ function userIdOf(req: Request): string {
 
 interface Deps extends ChatDeps {
   config: Config;
+  limiters: Limiters;
 }
 
-export function createChatRouter({ config, ...chatDeps }: Deps): Router {
+export function createChatRouter({ config, limiters, ...chatDeps }: Deps): Router {
   const router = Router();
   router.use(requireAuth(config));
 
   const chatService = createChatService(chatDeps);
 
-  router.post("/", async (req, res) => {
+  router.post("/", requireCsrf(), async (req, res) => {
     const userId = userIdOf(req);
+    await consumeOrThrow(limiters.chatPerUser, userId);
 
     const parsed = chatBodySchema.safeParse(req.body);
     if (!parsed.success) {

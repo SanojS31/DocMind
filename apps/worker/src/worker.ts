@@ -1,7 +1,13 @@
 import { Worker } from "bullmq";
 import type { EmbeddingProvider } from "@docmind/ai-rag";
 import { redisConnectionOptions, type Storage, type VectorStore } from "@docmind/core";
-import { INGESTION_QUEUE, type IngestionJobData } from "@docmind/shared";
+import {
+  CLEANUP_QUEUE,
+  INGESTION_QUEUE,
+  type CleanupJobData,
+  type IngestionJobData,
+} from "@docmind/shared";
+import { createCleaner } from "./cleaner.js";
 import type { WorkerConfig } from "./config.js";
 import { createIndexer, type IndexResult } from "./indexer.js";
 import type { Logger } from "./logger.js";
@@ -56,5 +62,26 @@ export function createIngestionWorker({ config, storage, logger, embedder, vecto
     );
   });
   worker.on("error", (err) => logger.error({ err }, "worker error"));
+  return worker;
+}
+
+interface CleanupDeps {
+  config: WorkerConfig;
+  storage: Storage;
+  logger: Logger;
+  vectors: VectorStore;
+}
+
+export function createCleanupWorker({ config, storage, logger, vectors }: CleanupDeps) {
+  const cleaner = createCleaner({ vectors, storage, logger });
+  const worker = new Worker<CleanupJobData>(CLEANUP_QUEUE, async (job) => cleaner(job), {
+    connection: redisConnectionOptions(config.redisUrl),
+    prefix: config.queuePrefix,
+    concurrency: 1,
+  });
+  worker.on("failed", (job, err) => {
+    logger.warn({ jobId: job?.id, error: err.message }, "cleanup job failed");
+  });
+  worker.on("error", (err) => logger.error({ err }, "cleanup worker error"));
   return worker;
 }

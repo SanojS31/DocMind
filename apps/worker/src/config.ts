@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { vectorCollectionName } from "@docmind/core";
+import { resolveDeprecatedEnv, vectorCollectionName } from "@docmind/core";
 
 /** Loads the repository-level .env file if it exists. Variables already set in the environment win. */
 export function loadRootEnv(): void {
@@ -42,8 +42,8 @@ const envSchema = z.object({
   QDRANT_COLLECTION_PREFIX: z.string().min(1).default("docmind"),
 
   GEMINI_API_KEY: optionalText,
-  EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
-  EMBEDDING_DIMENSIONS: z.coerce.number().int().min(64).max(3072).default(768),
+  GEMINI_EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
+  GEMINI_EMBEDDING_DIMS: z.coerce.number().int().min(64).max(3072).default(768),
   EMBED_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(16),
 
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
@@ -58,6 +58,8 @@ const envSchema = z.object({
 });
 
 export interface WorkerConfig {
+  /** Messages about deprecated variables, logged at start-up. */
+  envWarnings: string[];
   env: "development" | "test" | "production";
   logLevel: string;
   mongoUrl: string;
@@ -74,7 +76,8 @@ export interface WorkerConfig {
 }
 
 export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const parsed = envSchema.safeParse(env);
+  const resolved = resolveDeprecatedEnv(env);
+  const parsed = envSchema.safeParse(resolved.env);
   if (!parsed.success) {
     const lines = parsed.error.issues.map(
       (i) => `  - ${i.path.join(".") || "(env)"}: ${i.message}`,
@@ -101,11 +104,12 @@ export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
       : `redis://${e.REDIS_HOST}:${e.REDIS_PORT}`);
 
   return {
+    envWarnings: resolved.warnings,
     env: e.NODE_ENV,
     logLevel: e.LOG_LEVEL,
     mongoUrl,
     redisUrl,
-    queuePrefix: e.QUEUE_PREFIX,
+    queuePrefix: e.QUEUE_PREFIX || undefined,
     concurrency: e.WORKER_CONCURRENCY,
     s3: {
       endpoint: e.S3_ENDPOINT,
@@ -126,8 +130,8 @@ export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
     },
     embedding: {
       ...(e.GEMINI_API_KEY ? { apiKey: e.GEMINI_API_KEY } : {}),
-      model: e.EMBEDDING_MODEL,
-      dimensions: e.EMBEDDING_DIMENSIONS,
+      model: e.GEMINI_EMBEDDING_MODEL,
+      dimensions: e.GEMINI_EMBEDDING_DIMS,
       batchSize: e.EMBED_BATCH_SIZE,
     },
     qdrant: {
@@ -135,8 +139,8 @@ export function buildWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
       apiKey: e.QDRANT_API_KEY,
       collection: vectorCollectionName(
         e.QDRANT_COLLECTION_PREFIX,
-        e.EMBEDDING_MODEL,
-        e.EMBEDDING_DIMENSIONS,
+        e.GEMINI_EMBEDDING_MODEL,
+        e.GEMINI_EMBEDDING_DIMS,
       ),
     },
     janitor: {

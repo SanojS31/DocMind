@@ -107,7 +107,7 @@ export function createApp({
     const embedder = retriever
       ? undefined
       : createGeminiEmbedder({
-          apiKey: config.gemini.apiKey!,
+          apiKey: config.gemini.apiKey,
           model: config.gemini.embeddingModel,
           dimensions: config.gemini.embeddingDimensions,
         });
@@ -145,7 +145,7 @@ export function createApp({
     const chatGenerator =
       generator ??
       createGenerator({
-        apiKey: config.gemini.apiKey!,
+        apiKey: config.gemini.apiKey,
         model: config.gemini.chatModel,
         onDroppedQuote: (dropped) =>
           logger.debug(dropped, "dropped a quote that is not in its source"),
@@ -153,7 +153,13 @@ export function createApp({
 
     api.use(
       "/chat",
-      createChatRouter({ config, retriever: chatRetriever, generator: chatGenerator, logger }),
+      createChatRouter({
+        config,
+        limiters: allLimiters,
+        retriever: chatRetriever,
+        generator: chatGenerator,
+        logger,
+      }),
     );
   }
   app.use(API_PREFIX, api);
