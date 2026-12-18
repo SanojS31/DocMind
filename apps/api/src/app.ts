@@ -149,6 +149,8 @@ export function createApp({
         model: config.gemini.chatModel,
         onDroppedQuote: (dropped) =>
           logger.debug(dropped, "dropped a quote that is not in its source"),
+        onLeftoverMarker: (leftover) =>
+          logger.debug(leftover, "removed broken citation syntax from an answer"),
       });
 
     api.use(

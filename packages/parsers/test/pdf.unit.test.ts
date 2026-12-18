@@ -94,6 +94,50 @@ describe("parsePdf header and footer detection", () => {
     expect(allText).not.toMatch(/Page \d of 5/);
   });
 
+  it("ignores a large stamp that runs up the page margin", async () => {
+    const stamp: PdfLine = {
+      text: "",
+      size: 20,
+      cells: [{ text: "arXiv:1706.03762v7 [cs.CL] 2 Aug 2023", x: 36, dy: -300, sideways: true }],
+    };
+    const pdf = buildPdf([
+      [{ text: "Abstract", size: 15 }, ...prose(6, "alpha"), stamp],
+      [{ text: "Introduction", size: 15 }, ...prose(6, "bravo")],
+    ]);
+    const { blocks } = await parse(pdf);
+    expect(blocks.filter((b) => b.type === "heading").map((b) => b.text)).toEqual([
+      "Abstract",
+      "Introduction",
+    ]);
+    expect(blocks.map((b) => b.text).join("\n")).not.toContain("arXiv");
+  });
+
+  it("keeps sideways text inside the page body, and pages that are sideways altogether", async () => {
+    const sideways = (text: string, x: number): PdfLine => ({
+      text: "",
+      cells: [{ text, x, dy: -200, sideways: true }],
+    });
+    const textOf = async (lines: PdfLine[]) =>
+      (await parse(buildPdf([lines]))).blocks.map((b) => b.text).join("\n");
+
+    expect(await textOf([...prose(6), sideways("Axis label", 200)])).toContain("Axis label");
+    const turned = prose(6).map((line, i) => sideways(line.text, 100 + i * 20));
+    expect(await textOf([{ text: "Fig 1" }, ...turned])).toContain("sentence 6 of the sample");
+  });
+
+  it("removes large running headers that differ between left and right pages", async () => {
+    const tags = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+    const pages = tags.map((tag, i): PdfLine[] => [
+      { text: i % 2 ? "Journal of Examples" : "Doe and Roe", size: 15 },
+      { text: `Section ${tag}`, size: 15, gapBefore: 30 },
+      ...prose(5, tag),
+    ]);
+    const { blocks } = await parse(buildPdf(pages));
+    expect(blocks.filter((b) => b.type === "heading").map((b) => b.text)).toEqual(
+      tags.map((tag) => `Section ${tag}`),
+    );
+  });
+
   it("keeps a heading that appears on only some pages", async () => {
     const pdf = buildPdf([
       [{ text: "Refund policy", size: 18 }, ...prose(4, "alpha")],

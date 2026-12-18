@@ -11,6 +11,8 @@ export interface GeneratorOptions {
   model?: string;
   /** Called for every quote that was removed because it is not in its source. */
   onDroppedQuote?: (dropped: DroppedQuote & { documentId: string }) => void;
+  /** Called for every piece of broken marker syntax that was removed from an answer. */
+  onLeftoverMarker?: (leftover: { text: string; documentId: string }) => void;
 }
 
 export interface Generator {
@@ -50,6 +52,7 @@ export function createGenerator(options: GeneratorOptions): Generator {
           chunks,
           documentId,
           onDropped: (dropped) => options.onDroppedQuote?.({ ...dropped, documentId }),
+          onLeftover: (text) => options.onLeftoverMarker?.({ text, documentId }),
         });
         for await (const event of events) {
           if (event.type === "citation") verified.push(event);

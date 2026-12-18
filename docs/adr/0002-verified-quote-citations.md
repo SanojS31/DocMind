@@ -10,7 +10,9 @@ page number alone still leaves them searching.
 ## Decision
 
 The model must follow each claim with `[[n|"exact quote"]]`. The server parses these markers as the
-answer streams, holding back only an unfinished marker, and looks for the quote in source `n`. Case,
+answer streams, holding back only an unfinished marker, and looks for the quote in source `n`. Models
+do not always keep to the form, so several quotes grouped in one marker, curly quotes and missing
+brackets are read too, and marker syntax that still makes no sense is removed, never shown. Case,
 whitespace, markdown and typographic quotes are ignored. A match becomes `[n]` plus a `citation`
 event. Anything else is removed and logged. `NOT_FOUND`, or an answer with no verified quote at all,
 becomes a fixed "couldn't find a reliable answer" message.

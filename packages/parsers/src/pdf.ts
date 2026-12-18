@@ -31,6 +31,28 @@ export function classifyPdfError(err: unknown): ParseError {
     : new ParseError("CORRUPT_FILE");
 }
 
+const isSideways = ({ transform: [a = 0, b = 0] }: PdfTextItem) => Math.abs(b) > Math.abs(a);
+
+/**
+ * Drops text that runs up or down the page margin, such as the arXiv stamp: it is larger than the
+ * body text, so it would pass for a heading. Sideways text between the upright text (a table header,
+ * an axis label) stays, and so does everything on a page that is mostly sideways.
+ */
+function withoutMarginStamps(items: unknown[]): unknown[] {
+  const texts = items.filter(isTextItem).filter((item) => item.str.trim());
+  const upright = texts.filter((item) => !isSideways(item));
+  const length = (list: PdfTextItem[]) => list.reduce((sum, item) => sum + item.str.length, 0);
+  if (length(upright) * 2 <= length(texts)) return items;
+
+  const left = Math.min(...upright.map((item) => item.transform[4] ?? 0));
+  const right = Math.max(...upright.map((item) => (item.transform[4] ?? 0) + (item.width || 0)));
+  return items.filter((item) => {
+    if (!isTextItem(item) || !isSideways(item)) return true;
+    const x = item.transform[4] ?? 0;
+    return x > left && x < right;
+  });
+}
+
 /** Groups pdf.js text items into visual lines, remembering each line's font size, position and column gaps. */
 function linesFromItems(items: unknown[]): RawLine[] {
   const lines: RawLine[] = [];
@@ -97,25 +119,41 @@ function isTableLike(line: RawLine, allLines: RawLine[]): boolean {
   );
 }
 
-/** Removes running headers, footers and page numbers: lines that repeat at the top or bottom of pages. */
+/**
+ * Removes running headers, footers and page numbers: lines that repeat at the top or bottom of most
+ * pages, or of nearly every left or right page.
+ */
 export function stripRepeatedLines(pages: RawLine[][]): RawLine[][] {
   const isEdge = (index: number, length: number) => index < 2 || index >= length - 2;
-  const counts = new Map<string, number>();
-  for (const lines of pages) {
+  const counts = new Map<string, [left: number, right: number]>();
+  pages.forEach((lines, page) => {
     const keys = new Set<string>();
     lines.forEach((line, i) => {
       if (isEdge(i, lines.length)) keys.add(edgeKey(line.text));
     });
-    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const threshold = Math.max(3, Math.ceil(pages.length * 0.6));
+    for (const key of keys) {
+      const count = counts.get(key) ?? [0, 0];
+      count[page % 2 ? 1 : 0]++;
+      counts.set(key, count);
+    }
+  });
+  const atLeast = (count: number, share: number, of: number) =>
+    count >= Math.max(3, Math.ceil(of * share));
+  const isRunning = (text: string) => {
+    const [left, right] = counts.get(edgeKey(text)) ?? [0, 0];
+    return (
+      atLeast(left + right, 0.6, pages.length) ||
+      atLeast(left, 0.8, Math.ceil(pages.length / 2)) ||
+      atLeast(right, 0.8, Math.floor(pages.length / 2))
+    );
+  };
 
   return pages.map((lines) =>
     lines.filter((line, i) => {
       if (!isEdge(i, lines.length)) return true;
       if (PAGE_NUMBER_LINE.test(line.text.trim())) return false;
       if (isTableLike(line, lines)) return true;
-      return pages.length < 3 || (counts.get(edgeKey(line.text)) ?? 0) < threshold;
+      return !isRunning(line.text);
     }),
   );
 }
@@ -295,7 +333,7 @@ export async function parsePdf(data: Buffer, limits: ParseLimits): Promise<Parse
     for (let n = 1; n <= pageCount; n++) {
       const page = await pdf.getPage(n);
       const content = await page.getTextContent();
-      const lines = linesFromItems(content.items);
+      const lines = linesFromItems(withoutMarginStamps(content.items));
       page.cleanup();
       totalChars += lines.reduce((sum, l) => sum + l.text.length, 0);
       if (totalChars > limits.maxTextChars) throw new ParseError("TEXT_TOO_LONG");

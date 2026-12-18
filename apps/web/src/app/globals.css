@@ -116,6 +116,13 @@ input:-webkit-autofill:focus {
   background: rgb(0 0 0 / 0.2);
 }
 
+/* Wide formulas scroll inside the answer instead of stretching it. */
+.answer .katex-display {
+  margin: 0;
+  padding: 0.25rem 0;
+  overflow: auto hidden;
+}
+
 mark.quote-hit {
   color: #ffffff;
   background: #0a0a0a;

@@ -2,6 +2,7 @@
 
 import { memo, useMemo, useState } from "react";
 import { motion } from "motion/react";
+import "katex/dist/katex.min.css";
 import { groupSources, numberCitations, type NumberedCitation } from "@/lib/citation-numbers";
 import type { ChatMessage } from "@/lib/hooks/use-chat";
 import { AnswerText } from "./answer-text";

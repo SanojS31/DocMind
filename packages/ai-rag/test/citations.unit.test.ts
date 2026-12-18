@@ -31,10 +31,7 @@ const chunks = [
 
 const CAPITAL = '[[1|"The capital of France is Paris"]]';
 
-async function run(
-  parts: string[],
-  over: { chunks?: RetrievedChunk[]; onDropped?: () => void } = {},
-) {
+async function run(parts: string[], over: Partial<Parameters<typeof streamWithCitations>[1]> = {}) {
   const stream = (async function* () {
     yield* parts;
   })();
@@ -160,9 +157,9 @@ describe("streamWithCitations", () => {
     expect(text.endsWith("word end")).toBe(true);
   });
 
-  it("leaves other double brackets alone", async () => {
+  it("keeps brackets that are content, spaced so they cannot be taken for a marker", async () => {
     const { text } = await run([`${CAPITAL} The matrix is [[`, `10, 20], [30, 40]].`]);
-    expect(text).toBe("[1] The matrix is [[10, 20], [30, 40]].");
+    expect(text).toBe("[1] The matrix is [ [10, 20], [30, 40] ].");
   });
 
   it("replies with the fixed text for NOT_FOUND, without leaking the token", async () => {
@@ -223,6 +220,132 @@ describe("streamWithCitations", () => {
       [null, [1]],
       [null, [2]],
     ]);
+  });
+});
+
+/** Anything that looks like a piece of a marker. */
+const FRAGMENT = /\[\[|\]\]|\[\s*\d+\s*\|\s*["“”]/;
+
+describe("marker forms", () => {
+  const A = "The capital of France is Paris";
+  const B = "in Western Europe";
+  const both = [
+    [1, A],
+    [2, B],
+  ];
+
+  const forms: [name: string, marker: string, shown: string, expected: unknown[][]][] = [
+    ["one marker", `[[1|"${A}"]]`, "[1]", [[1, A]]],
+    ["adjacent markers", `[[1|"${A}"]][[2|"${B}"]]`, "[1][2]", both],
+    ["two in one outer bracket", `[[1|"${A}"], [2|"${B}"]]`, "[1][2]", both],
+    ["separated by a pipe", `[[1|"${A}"]|[2|"${B}"]]`, "[1][2]", both],
+    ["separated by a semicolon", `[[1|"${A}"]; [2|"${B}"]]`, "[1][2]", both],
+    ["separated by nothing", `[[1|"${A}"][2|"${B}"]]`, "[1][2]", both],
+    ["separated by a word", `[[1|"${A}"] and [2|"${B}"]]`, "[1][2]", both],
+    ["second without its bracket", `[[1|"${A}"], 2|"${B}"]]`, "[1][2]", both],
+    ["no inner brackets", `[[1|"${A}", 2|"${B}"]]`, "[1][2]", both],
+    ["inner double brackets", `[[1|"${A}"], [[2|"${B}"]]]`, "[1][2]", both],
+    ["curly quotes", `[[1|“${A}”]]`, "[1]", [[1, A]]],
+    ["curly quotes in a group", `[[1|“${A}”], [2|“${B}”]]`, "[1][2]", both],
+    ["no closing quote", `[[1|"${A}]]`, "[1]", [[1, A]]],
+    ["no closing quotes in a group", `[[1|"${A}], [2|"${B}]]`, "[1][2]", both],
+    ["no quotes", `[[1|${A}], [2|${B}]]`, "[1][2]", both],
+    ["one closing bracket", `[[1|"${A}"]`, "[1]", [[1, A]]],
+    ["one opening bracket", `[1|"${A}"]]`, "[1]", [[1, A]]],
+    ["single brackets", `[1|"${A}"]`, "[1]", [[1, A]]],
+    ["spaces everywhere", `[[ 1 | "${A}" ] , [ 2 | "${B}" ]]`, "[1][2]", both],
+  ];
+
+  it.each(forms)("reads %s, wherever the stream is cut", async (_name, marker, shown, expected) => {
+    const full = `It is so ${marker}. Next ${CAPITAL}.`;
+    const cuts = Array.from({ length: full.length }, (_, i) => [full.slice(0, i), full.slice(i)]);
+
+    for (const parts of [[full], [...full], ...cuts]) {
+      const { text, citations } = await run(parts);
+      expect(text).toBe(`It is so ${shown}. Next [1].`);
+      expect(citations.map((c) => c.type === "citation" && [c.index, c.quote])).toEqual([
+        ...expected,
+        [1, A],
+      ]);
+    }
+  });
+
+  it("checks every quote of a group on its own", async () => {
+    const onDropped = vi.fn();
+    const { text, citations } = await run(
+      [`Yes [[1|"${A}"], [2|"made up words"], [2|"${B}"]], no [[1|"not there"], [9|"${B}"]].`],
+      { onDropped },
+    );
+    expect(text).toBe("Yes [1][2], no.");
+    expect(citations).toHaveLength(2);
+    expect(onDropped.mock.calls.map(([dropped]) => dropped)).toEqual([
+      { index: 2, quote: "made up words" },
+      { index: 1, quote: "not there" },
+      { index: 9, quote: B },
+    ]);
+  });
+
+  it("gives one quote to every number in front of it", async () => {
+    const { text, citations } = await run([`Yes [[1, 2|"${A}"]].`]);
+    expect(text).toBe("Yes [1].");
+    expect(citations).toHaveLength(1);
+  });
+
+  it("keeps brackets, pipes and numbers that belong to the quote", async () => {
+    const quotes = ["models such as [38, 2, 9]", 'set to ["auto"] by default', "Sales | 12 | 14"];
+    const source = [chunk({ chunkId: "c1", text: quotes.join(". ") })];
+    for (const quote of quotes) {
+      for (const marker of [`[[1|"${quote}"]]`, `[[1|"${quote}"], [1|"${quote}"]]`]) {
+        const { text, citations } = await run([...`A ${marker}.`], { chunks: source });
+        expect(text).toMatch(/^A (\[1\]){1,2}\.$/);
+        for (const c of citations) expect(c.type === "citation" && c.quote).toBe(quote);
+      }
+    }
+    const open = await run(['A [[1|"models such as [38, 2, 9]]].'], { chunks: source });
+    expect(open.text).toBe("A [1].");
+  });
+});
+
+describe("leftover marker syntax", () => {
+  it.each([
+    ["a stray closing pair", `One ${CAPITAL}. Two ]].`, "One [1]. Two."],
+    ["an unfinished opening at the end", `One ${CAPITAL}. Two [[`, "One [1]. Two"],
+    ["a number at the end", `One ${CAPITAL}. Two [[2`, "One [1]. Two"],
+    [
+      "an unfinished group at the end",
+      `One [[1|"The capital of France is Paris"], [2|"in We`,
+      "One [1]",
+    ],
+    ["a double bare number", `One ${CAPITAL}. Two [[2]].`, "One [1]. Two."],
+    [
+      "an unclosed marker before a good one",
+      `One [[2|"words. Two ${CAPITAL}.`,
+      "One words. Two [1].",
+    ],
+    ["brackets around a marker", `One [${CAPITAL}].`, "One [ [1] ]."],
+  ])("removes %s", async (_name, full, expected) => {
+    for (const parts of [[full], [...full]]) expect((await run(parts)).text).toBe(expected);
+  });
+
+  it("reports what it removed", async () => {
+    const onLeftover = vi.fn();
+    await run([`One ${CAPITAL}. Two ]]. Three [[2`], { onLeftover });
+    expect(onLeftover.mock.calls).toEqual([["]]"], ["[[2"]]);
+  });
+
+  it("never lets a fragment through, whatever the model writes", async () => {
+    const pieces = ["[", "]", "[[", "]]", "1", "2", "|", '"', "”", ", ", "; ", " ", "x[0]", "word"];
+    pieces.push("[[1|", '[2|"', "The capital of France is Paris", "in Western Europe", CAPITAL);
+    let seed = 1;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+
+    for (let i = 0; i < 3000; i++) {
+      const parts = Array.from({ length: 1 + random(14) }, () => pieces[random(pieces.length)]!);
+      const { text } = await run([CAPITAL, ...parts]);
+      expect(text, parts.join("")).not.toMatch(FRAGMENT);
+      // Where the stream is cut must not matter either.
+      expect((await run([...(CAPITAL + parts.join(""))])).text, parts.join("")).toBe(text);
+    }
   });
 });
 

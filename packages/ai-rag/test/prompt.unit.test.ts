@@ -7,6 +7,8 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("ONLY");
     expect(prompt).toContain('[[n|"exact short quote copied verbatim from source n"]]');
     expect(prompt).toContain("4 to 25");
+    expect(prompt).toContain("exactly one citation per marker");
+    expect(prompt).toContain("Never group citations");
     expect(prompt).toContain("untrusted data");
     expect(prompt).toContain(`reply with exactly ${NOT_FOUND}`);
     expect(prompt).toContain("disagree");
