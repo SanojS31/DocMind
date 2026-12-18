@@ -1,59 +1,189 @@
-# DocMind
+# Velox
 
-Document Q&A chatbot with retrieval-augmented generation. See the implementation plan for scope,
-architecture and phases. This repository is at **Phase 2: API foundation and authentication**.
+[![CI](https://github.com/SanojS31/DocMind/actions/workflows/ci.yml/badge.svg)](https://github.com/SanojS31/DocMind/actions/workflows/ci.yml)
 
-## Prerequisites
+Ask questions about your documents and get answers backed by verified, clickable quotes.
 
-Node 22+, pnpm (via `corepack enable`), Docker Desktop.
+![Velox](docs/screenshots/chat-split-view.png)
 
-## Quick start
+## What makes it different
 
-```bash
-cp .env.example .env      # then replace every value
-pnpm install
-pnpm infra:up
-docker compose ps         # mongo and redis should be healthy
-pnpm typecheck
+- **Citations are checked, not trusted.** The model must quote its source word for word, and the server looks for each quote in that source while the answer streams. Quotes that aren't there are removed. If none verify, the answer becomes "I couldn't find a reliable answer to that in this document."
+- **One click to the evidence.** The document sits next to the chat. Clicking a citation scrolls to the passage and highlights it, on PDF pages and on DOCX/TXT text.
+- **A library of documents, not a list of files.** Tiles show the real first page, rendered in the browser with pdf.js.
+- **Documents can't give orders.** The prompt marks sources as untrusted data, and an answer without a single verified quote is replaced.
+- **Hand-rolled RAG.** Chunking, retrieval, prompting and citation parsing are small tested modules, with no LangChain.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  web["Web app<br/>Next.js"]
+
+  subgraph process["API process"]
+    api["REST and SSE API<br/>Express"]
+    worker["Worker<br/>ingestion, cleanup, janitor"]
+  end
+
+  mongo[("MongoDB<br/>users, documents, chunks")]
+  redis[("Redis<br/>BullMQ queues, rate limits")]
+  qdrant[("Qdrant<br/>vectors")]
+  s3[("S3 storage<br/>original files")]
+  gemini["Gemini API"]
+
+  web -->|"/api/v1"| api
+  api --> mongo
+  api -->|"add jobs"| redis
+  api --> s3
+  api -->|"vector search"| qdrant
+  api -->|"embed, answer"| gemini
+  redis -->|"run jobs"| worker
+  worker --> mongo
+  worker --> s3
+  worker --> qdrant
+  worker -->|"embed chunks"| gemini
 ```
 
-## Phase 2: running the API
+The worker is its own package, but it runs inside the API process ([why](docs/adr/0005-modular-monolith-with-worker.md)).
 
-1. Add a signing secret to your `.env` (see `.env.example`):
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   ```
-   Paste the output as `JWT_ACCESS_SECRET=...`.
-2. Start the services you need: `docker compose up -d mongo redis`
-3. Run the API: `pnpm dev:api` (listens on http://127.0.0.1:4000)
-4. Run the tests: `pnpm test:unit` (no services needed) and `pnpm test:int` (needs Mongo and Redis up)
+What happens for one question:
 
-### Endpoints (`/api/v1`)
+```mermaid
+sequenceDiagram
+  participant W as Web
+  participant A as API
+  participant G as Gemini
+  participant Q as Qdrant
+  participant M as MongoDB
 
-| Method | Path             | Notes                                    |
-| ------ | ---------------- | ---------------------------------------- |
-| GET    | `/health`        | liveness                                 |
-| GET    | `/ready`         | checks MongoDB and Redis                 |
-| POST   | `/auth/register` | `{ email, password }`, signs the user in |
-| POST   | `/auth/login`    | `{ email, password }`                    |
-| POST   | `/auth/refresh`  | needs the `x-csrf-token` header          |
-| POST   | `/auth/logout`   | needs the `x-csrf-token` header          |
-| GET    | `/auth/me`       | needs the access cookie                  |
+  W->>A: POST /api/v1/chat
+  A->>M: check the document belongs to the user and is indexed
+  A->>G: embed the question
+  G-->>A: 768-dimension vector
+  A->>Q: top 5 for this user, document and version
+  Q-->>A: matching chunk numbers
+  A->>M: load the chunk text
+  A->>G: rules, numbered sources and the question
+  loop while the answer streams
+    G-->>A: text with [[n|"quote"]] markers
+    A->>A: look for each quote in source n
+    A-->>W: chunk (answer text)
+    A-->>W: citation (verified quote, page, section)
+  end
+  opt no quote could be verified
+    A-->>W: replace (swap the answer for the fallback)
+  end
+  A-->>W: done (citations grouped by page)
+```
 
-Errors always look like `{ "error": { "code", "message", "requestId", "details?" } }`.
-Design notes and known limitations: `docs/adr/0003-cookie-sessions-with-rotating-refresh-tokens.md`.
+The event types are documented in [`packages/shared/src/chat.ts`](packages/shared/src/chat.ts).
 
-### Chat stream (`POST /api/v1/chat`)
+## Ingestion pipeline
 
-Send `{ documentId, question }`; the answer comes back as server-sent events. Types and details are in
-`packages/shared/src/chat.ts`.
+1. **Upload.** The API checks the file, stores the original in S3 and adds a job to the queue. The same file uploaded twice is stored once.
+2. **Parse.** PDF (text, headings and tables), DOCX (including tables) and TXT become structured blocks with page numbers where the format has them.
+3. **Chunk.** About 800 tokens each with 120 of overlap. Chunks follow headings and keep the header row with a split table.
+4. **Embed.** `gemini-embedding-001` at 768 dimensions, with the section title included. Rate limits are retried with backoff.
+5. **Index.** Vectors go to Qdrant under a new version number. The version becomes searchable only once every chunk is confirmed stored.
 
-| Event      | Data                                                           | Notes                                                           |
-| ---------- | -------------------------------------------------------------- | --------------------------------------------------------------- |
-| `chunk`    | `{ text }`                                                     | append to the answer; verified citations appear as `[n]`        |
-| `citation` | `{ index, chunkId, documentId, page, sectionTitle?, quote }`   | a quote the server found word for word in source `index`        |
-| `replace`  | `{ text }`                                                     | discard the answer so far: none of its quotes could be verified |
-| `error`    | `{ message }`                                                  | safe to show to the user                                        |
-| `done`     | `{ citations: [{ page, sectionTitle?, indexes, quotes, … }] }` | always last; grouped by page, empty when there is no answer     |
+The library shows the current stage (parsing, chunking, embedding, indexing) with a percentage. Failed jobs retry up to 5 times, and stuck documents are queued again automatically.
 
-`page` is `null` for formats without pages (DOCX, TXT).
+## Tech stack
+
+| Area    | Used                                                                                                                   |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Web     | Next.js 15, React 19, Tailwind CSS 4, TanStack Query 5, Motion, pdf.js, React Three Fiber (three.js)                   |
+| API     | Express 5, Zod 4, Helmet, jose, Argon2 (`@node-rs/argon2`), rate-limiter-flexible, busboy, Pino                        |
+| Jobs    | BullMQ 6 on Redis 7                                                                                                    |
+| Data    | MongoDB 8 with Mongoose 9, Qdrant, S3-compatible storage ([VersityGW locally](docs/adr/0006-s3-compatible-storage.md)) |
+| AI      | Gemini through `@google/genai`: `gemini-embedding-001` and `gemini-3.5-flash-lite`                                     |
+| Parsing | unpdf, fflate, fast-xml-parser                                                                                         |
+| Tooling | TypeScript, pnpm workspaces, Vitest 5, Supertest, ESLint, Prettier, GitHub Actions                                     |
+
+## Security
+
+- **Passwords:** Argon2id (19 MiB, 2 iterations). Unknown emails take as long to reject as wrong passwords.
+- **Sessions:** 15-minute access token and 7-day refresh token in HttpOnly cookies. Refresh tokens rotate, are stored hashed, and replaying an old one revokes the whole login.
+- **Cross-site requests:** SameSite=Lax cookies and an Origin allow-list on every write, plus a CSRF header check on refresh, logout, chat, upload, retry and delete.
+- **Rate limits:** 30 auth requests per IP and 8 login attempts per IP and email every 15 minutes, 20 uploads per user an hour, and 15 questions per user a minute. They fall back to memory if Redis is down.
+- **Uploads:** file type checked from the bytes, 10 MB limit, 20 documents per user. DOCX files are checked for zip bombs twice: declared sizes on upload, and real decompressed bytes while parsing.
+- **Isolation:** document queries are filtered by user, and the vector store requires a user ID for every search and delete.
+- **Model output:** rendered as React elements, never as raw HTML.
+- **Prompt injection:** sources are labelled as untrusted data, and an answer without a single verified quote is replaced. This lowers the risk but can't rule it out.
+
+## Getting started
+
+You need Node.js 22.12 or newer, pnpm (`corepack enable`), Docker, and a [Gemini API key](https://aistudio.google.com/apikey).
+
+```bash
+git clone https://github.com/SanojS31/DocMind.git
+cd DocMind
+pnpm install
+cp .env.example .env
+```
+
+Set `JWT_ACCESS_SECRET` and `GEMINI_API_KEY` in `.env`. [`.env.example`](.env.example) explains every variable. Then start MongoDB, Redis, Qdrant and storage, and the API:
+
+```bash
+pnpm infra:up
+pnpm dev:api
+```
+
+The worker starts with the API, so there is nothing else to run for ingestion. In a second terminal:
+
+```bash
+pnpm --filter @docmind/web dev
+```
+
+Open <http://localhost:3000> and create an account.
+
+## Testing
+
+```bash
+pnpm test:unit   # 206 tests, no services needed
+pnpm test:int    # 120 tests, needs pnpm infra:up and .env
+pnpm typecheck
+pnpm lint
+```
+
+- **Unit:** PDF, DOCX and TXT parsing, chunking, embedding retries, retrieval, quote verification with the stream cut at every position, tokens, upload checks, and how the web app numbers and highlights citations. All PDFs are generated by the tests.
+- **Integration:** auth, documents and chat over HTTP, plus the ingestion worker, against real MongoDB, Redis, Qdrant and S3 storage. Only Gemini is faked.
+
+[CI](.github/workflows/ci.yml) runs on pushes and pull requests to `main`: lint and typecheck first, then unit and integration tests in parallel.
+
+## Project structure
+
+```text
+apps/
+  api/         Express API: auth, documents, chat. Also starts the worker
+  web/         Next.js front end
+  worker/      Ingestion, cleanup and janitor jobs
+  evaluator/   Placeholder for retrieval and answer evaluation
+packages/
+  ai-rag/      Chunker, embeddings, retriever, prompt, citation verification, generator
+  core/        Mongoose models and the Redis, BullMQ, S3 and Qdrant clients
+  parsers/     PDF, DOCX and TXT parsing, and file validation
+  shared/      Types, schemas and constants shared by the API, worker and packages
+docs/adr/      Architecture decision records
+```
+
+## Design decisions
+
+- [Hand-rolled RAG](docs/adr/0001-hand-rolled-rag-no-langchain.md): the pipeline is short, and its hard parts are the ones a framework hides.
+- [Verified quote citations](docs/adr/0002-verified-quote-citations.md): the server proves each quote exists, and accepts swapping an answer at the end to keep streaming.
+- [Dense retrieval first](docs/adr/0003-dense-retrieval-first.md): BM25 and rank fusion wait until an evaluation can show they help.
+- [Cookie auth with rotating refresh tokens](docs/adr/0004-cookie-auth-rotating-refresh.md): tokens stay out of reach of scripts, and theft is detectable.
+- [Modular monolith with an embedded worker](docs/adr/0005-modular-monolith-with-worker.md): one process to run, with a queue between the API and ingestion.
+
+## Limitations and roadmap
+
+- Scanned PDFs are rejected with a clear message. OCR is planned.
+- Chat history is not saved, so reloading the page clears it. Each question is also answered on its own, without the earlier ones.
+- A chat covers one document at a time.
+- Files are the only source. Adding a document by URL is planned.
+- There is no retrieval or answer-quality evaluation yet. Hybrid search waits for it.
+- Gemini's free tier has its own rate limits. Indexing retries and slows down, while a chat answer fails with an error.
+
+## License
+
+[MIT](LICENSE)

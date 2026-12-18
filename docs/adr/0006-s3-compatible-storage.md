@@ -1,6 +1,6 @@
-# ADR 0002: Local S3-compatible storage (VersityGW instead of MinIO)
+# ADR 0006: Local S3-compatible storage (VersityGW instead of MinIO)
 
-Status: accepted (verify during Phase 1)
+Status: accepted
 
 ## Context
 
@@ -9,8 +9,8 @@ archived upstream and the official Docker images were withdrawn, leaving only th
 
 ## Decision
 
-Use VersityGW (Apache-2.0, actively maintained, official Docker image, POSIX backend) locally. The
-application talks to storage only through an S3 client behind a StorageProvider interface, so the
+Use VersityGW (Apache-2.0, actively maintained, official Docker image, POSIX backend) locally and in CI. The
+application talks to storage only through an S3 client behind the `Storage` type in `packages/core`, so the
 backend can be swapped for AWS S3 or Cloudflare R2 by configuration.
 
 ## Consequences
