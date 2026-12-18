@@ -42,3 +42,18 @@ pnpm typecheck
 
 Errors always look like `{ "error": { "code", "message", "requestId", "details?" } }`.
 Design notes and known limitations: `docs/adr/0003-cookie-sessions-with-rotating-refresh-tokens.md`.
+
+### Chat stream (`POST /api/v1/chat`)
+
+Send `{ documentId, question }`; the answer comes back as server-sent events. Types and details are in
+`packages/shared/src/chat.ts`.
+
+| Event      | Data                                                           | Notes                                                           |
+| ---------- | -------------------------------------------------------------- | --------------------------------------------------------------- |
+| `chunk`    | `{ text }`                                                     | append to the answer; verified citations appear as `[n]`        |
+| `citation` | `{ index, chunkId, documentId, page, sectionTitle?, quote }`   | a quote the server found word for word in source `index`        |
+| `replace`  | `{ text }`                                                     | discard the answer so far: none of its quotes could be verified |
+| `error`    | `{ message }`                                                  | safe to show to the user                                        |
+| `done`     | `{ citations: [{ page, sectionTitle?, indexes, quotes, … }] }` | always last; grouped by page, empty when there is no answer     |
+
+`page` is `null` for formats without pages (DOCX, TXT).

@@ -4,6 +4,9 @@ import { useCallback, useRef, useState, type DragEvent } from "react";
 import { motion } from "motion/react";
 import { useUploadDocument } from "@/lib/hooks/use-documents";
 
+export const UPLOAD_ACCEPT =
+  ".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 interface UploadZoneProps {
   onClose: () => void;
 }
@@ -109,7 +112,7 @@ export function UploadZone({ onClose }: UploadZoneProps) {
                 />
               </svg>
               <p className="text-sm font-medium text-neutral-950">
-                Drop your PDF here
+                Drop a PDF, DOCX or TXT file
               </p>
               <p className="mt-1 text-xs text-neutral-500">
                 or{" "}
@@ -120,7 +123,7 @@ export function UploadZone({ onClose }: UploadZoneProps) {
                   click to browse
                 </button>
               </p>
-              <p className="mt-3 text-xs text-neutral-500">PDF up to 10 MB</p>
+              <p className="mt-3 text-xs text-neutral-500">Up to 10 MB</p>
             </>
           )}
         </motion.div>
@@ -128,7 +131,7 @@ export function UploadZone({ onClose }: UploadZoneProps) {
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,application/pdf"
+          accept={UPLOAD_ACCEPT}
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];

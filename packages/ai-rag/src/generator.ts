@@ -1,23 +1,30 @@
 import { GoogleGenAI } from "@google/genai";
-import { capSourceText, type SourceReference } from "@docmind/shared";
+import type { ChatEvent, Citation } from "@docmind/shared";
+import { groupCitations, streamWithCitations, type DroppedQuote } from "./citations.js";
 import { buildContextBlock, buildSystemPrompt } from "./prompt.js";
 import type { RetrievedChunk } from "./retriever.js";
 
-export type { SourceReference };
+export type { ChatEvent };
 
 export interface GeneratorOptions {
   apiKey: string;
   model?: string;
+  /** Called for every quote that was removed because it is not in its source. */
+  onDroppedQuote?: (dropped: DroppedQuote & { documentId: string }) => void;
 }
 
-export type ChatEvent =
-  | { type: "chunk"; text: string }
-  | { type: "sources"; sources: SourceReference[] }
-  | { type: "error"; message: string }
-  | { type: "done" };
-
 export interface Generator {
-  generate(question: string, chunks: RetrievedChunk[]): AsyncGenerator<ChatEvent, void, unknown>;
+  generate(
+    question: string,
+    chunks: RetrievedChunk[],
+    documentId: string,
+  ): AsyncGenerator<ChatEvent, void, unknown>;
+}
+
+async function* textOf(stream: AsyncIterable<{ text?: string }>): AsyncGenerator<string> {
+  for await (const { text } of stream) {
+    if (text) yield text;
+  }
 }
 
 export function createGenerator(options: GeneratorOptions): Generator {
@@ -28,53 +35,31 @@ export function createGenerator(options: GeneratorOptions): Generator {
   const model = options.model ?? "gemini-3.5-flash-lite";
 
   return {
-    async *generate(question, chunks) {
+    async *generate(question, chunks, documentId) {
+      const verified: Citation[] = [];
       try {
-        const contextBlock = buildContextBlock(
-          chunks.map((c, i) => ({
-            index: i + 1,
-            text: c.text,
-            pageStart: c.pageStart,
-            pageEnd: c.pageEnd,
-            sectionTitle: c.sectionTitle,
-          })),
-        );
-
-        const userMessage = `CONTEXT:\n${contextBlock}\n\nQUESTION: ${question}`;
+        const contextBlock = buildContextBlock(chunks.map((c, i) => ({ ...c, index: i + 1 })));
 
         const stream = await client.models.generateContentStream({
           model,
           config: { systemInstruction: buildSystemPrompt() },
-          contents: userMessage,
+          contents: `SOURCES:\n${contextBlock}\n\nQUESTION: ${question}`,
         });
 
-        for await (const chunk of stream) {
-          const text = chunk.text;
-          if (text) {
-            yield { type: "chunk", text };
-          }
+        const events = streamWithCitations(textOf(stream), {
+          chunks,
+          documentId,
+          onDropped: (dropped) => options.onDroppedQuote?.({ ...dropped, documentId }),
+        });
+        for await (const event of events) {
+          if (event.type === "citation") verified.push(event);
+          yield event;
         }
-
-        const sources: SourceReference[] = chunks.map((c, i) => ({
-          index: i + 1,
-          chunkId: c.chunkId,
-          chunkIndex: c.chunkIndex,
-          // The retriever reports 0 for formats without pages.
-          page: c.pageStart > 0 ? c.pageStart : null,
-          pageStart: c.pageStart,
-          pageEnd: c.pageEnd,
-          ...(c.sectionTitle ? { sectionTitle: c.sectionTitle } : {}),
-          score: c.score,
-          text: capSourceText(c.text),
-        }));
-
-        yield { type: "sources", sources };
-        yield { type: "done" };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error("[generator] Gemini error:", msg, err);
         yield { type: "error", message: "Failed to generate answer" };
-        yield { type: "done" };
+        yield { type: "done", citations: groupCitations(verified) };
       }
     },
   };

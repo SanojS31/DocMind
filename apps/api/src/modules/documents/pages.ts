@@ -53,12 +53,31 @@ export function stripOverlap(prev: string, next: string): { text: string; overla
  * the first page its new text can be on. Formats without pages come back as a single page 1, and
  * pages with no text (blank or image-only) are left out.
  */
+type ChunkLayout = Omit<StoredChunk, "text">;
+
+const byIndex = <T extends ChunkLayout>(chunks: T[]) =>
+  [...chunks].sort((a, b) => a.chunkIndex - b.chunkIndex);
+
+/** The page each chunk's new text is placed on, for chunks already in chunk order. */
+function assignPages(ordered: ChunkLayout[]): number[] {
+  return ordered.map((chunk, i) => {
+    const prev = ordered[i - 1];
+    return Math.max(chunk.pageStart ?? 1, prev?.pageEnd ?? prev?.pageStart ?? 1);
+  });
+}
+
+/** How many pages buildPages returns, worked out from page numbers alone (no chunk text needed). */
+export function countPages(chunks: ChunkLayout[]): number {
+  return new Set(assignPages(byIndex(chunks))).size;
+}
+
 export function buildPages(chunks: StoredChunk[]): DocumentPage[] {
-  const ordered = [...chunks].sort((a, b) => a.chunkIndex - b.chunkIndex);
+  const ordered = byIndex(chunks);
+  const placement = assignPages(ordered);
   const pages = new Map<number, string>();
   let prev: StoredChunk | null = null;
 
-  for (const chunk of ordered) {
+  for (const [i, chunk] of ordered.entries()) {
     let piece = chunk.text;
     let joiner = "\n\n";
     if (prev) {
@@ -68,7 +87,7 @@ export function buildPages(chunks: StoredChunk[]): DocumentPage[] {
       if (stripped.overlapped) joiner = "";
     }
 
-    const page = Math.max(chunk.pageStart ?? 1, prev?.pageEnd ?? prev?.pageStart ?? 1);
+    const page = placement[i] as number;
     const existing = pages.get(page);
     if (existing === undefined) pages.set(page, piece.trimStart());
     else pages.set(page, existing + joiner + piece);

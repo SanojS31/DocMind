@@ -84,6 +84,8 @@ export interface DocumentPage {
 }
 
 export const DOCUMENT_PAGES_MAX_LIMIT = 200;
+/** Upper bound for `?chars=`, the first-page preview used by thumbnails. */
+export const DOCUMENT_PAGES_MAX_CHARS = 5000;
 
 export interface DocumentPagesResponse {
   pages: DocumentPage[];

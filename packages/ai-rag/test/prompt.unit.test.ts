@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildContextBlock, buildSystemPrompt } from "../src/prompt.js";
+import { buildContextBlock, buildSystemPrompt, NOT_FOUND } from "../src/prompt.js";
 
 describe("buildSystemPrompt", () => {
   it("contains key instructions", () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("ONLY");
-    expect(prompt).toContain("[1]");
-    expect(prompt).toContain("cite");
-    expect(prompt).toContain("don't have enough information");
+    expect(prompt).toContain('[[n|"exact short quote copied verbatim from source n"]]');
+    expect(prompt).toContain("4 to 25");
+    expect(prompt).toContain("untrusted data");
+    expect(prompt).toContain(`reply with exactly ${NOT_FOUND}`);
+    expect(prompt).toContain("disagree");
   });
 });
 
@@ -28,5 +30,11 @@ describe("buildContextBlock", () => {
     expect(block).toContain("Second chunk text");
     // The second chunk has no section title, so only one "Section:" should appear
     expect(block.match(/Section:/g)).toHaveLength(1);
+  });
+
+  it("leaves the page out for formats without pages", () => {
+    expect(buildContextBlock([{ index: 1, text: "Body", pageStart: 0, pageEnd: 0 }])).toBe(
+      "[1]\nBody",
+    );
   });
 });

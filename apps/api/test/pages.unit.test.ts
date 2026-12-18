@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chunkBlocks } from "@docmind/ai-rag";
 import type { Block } from "@docmind/shared";
 import { inlineDisposition } from "../src/modules/documents/documents.service.js";
-import { buildPages, stripOverlap } from "../src/modules/documents/pages.js";
+import { buildPages, countPages, stripOverlap } from "../src/modules/documents/pages.js";
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean);
 
@@ -90,6 +90,16 @@ describe("buildPages", () => {
 
   it("returns no pages for no chunks", () => {
     expect(buildPages([])).toEqual([]);
+  });
+
+  it("counts the same number of pages without needing the text", () => {
+    const chunks = [
+      { chunkIndex: 0, text: "Alpha text on page one and page two.", pageStart: 1, pageEnd: 2 },
+      { chunkIndex: 1, text: "Beta text that must be on page two.", pageStart: 1, pageEnd: 2 },
+      { chunkIndex: 2, text: "Gamma text on page five.", pageStart: 5, pageEnd: 5 },
+    ];
+    expect(countPages(chunks)).toBe(buildPages(chunks).length);
+    expect(countPages([])).toBe(0);
   });
 });
 

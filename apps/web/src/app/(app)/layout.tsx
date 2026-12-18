@@ -49,8 +49,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <nav className="mt-8 flex flex-1 flex-col items-center gap-2">
           <Link
             href="/documents"
-            title="Documents"
-            aria-label="Documents"
+            title="Library"
+            aria-label="Library"
             aria-current={isDocuments ? "page" : undefined}
             className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors duration-150 ${
               isDocuments

@@ -1,7 +1,7 @@
 import { pipeline } from "node:stream/promises";
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { DOCUMENT_PAGES_MAX_LIMIT, ERROR_CODES } from "@docmind/shared";
+import { DOCUMENT_PAGES_MAX_CHARS, DOCUMENT_PAGES_MAX_LIMIT, ERROR_CODES } from "@docmind/shared";
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
 import { requireCsrf } from "../../middleware/csrf.js";
@@ -29,6 +29,8 @@ const pagesQuery = z.object({
     .min(1)
     .max(DOCUMENT_PAGES_MAX_LIMIT)
     .default(DOCUMENT_PAGES_MAX_LIMIT),
+  /** When set, returns only the first N characters of the first page; offset and limit are ignored. */
+  chars: z.coerce.number().int().min(1).max(DOCUMENT_PAGES_MAX_CHARS).optional(),
 });
 
 function parseQuery<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {

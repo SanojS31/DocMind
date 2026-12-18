@@ -1,22 +1,52 @@
 "use client";
 
+import { memo, useMemo, useState } from "react";
 import { motion } from "motion/react";
+import { groupSources, numberCitations, type NumberedCitation } from "@/lib/citation-numbers";
 import type { ChatMessage } from "@/lib/hooks/use-chat";
-import { SourceBadge } from "./source-badge";
+import { AnswerText } from "./answer-text";
+import { SourceList } from "./source-list";
 
-function renderContent(text: string) {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\n- /g, "\n• ")
-    .replace(/\n/g, "<br />");
+export interface CitationHandlers {
+  /** An [n] in the answer was clicked: highlight the quote if the document is in view. */
+  onCite: (page: number | null, quote: string) => void;
+  /** "Show in document" was clicked: open the document if needed and highlight the quote. */
+  onShow: (page: number | null, quote: string) => void;
 }
 
-interface ChatMessageBubbleProps {
+interface ChatMessageBubbleProps extends CitationHandlers {
   message: ChatMessage;
+  fileName: string;
 }
 
-export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
+export const ChatMessageBubble = memo(function ChatMessageBubble({
+  message,
+  fileName,
+  onCite,
+  onShow,
+}: ChatMessageBubbleProps) {
   const isUser = message.role === "user";
+  const citations = useMemo(() => numberCitations(message.citations ?? []), [message.citations]);
+  const groups = useMemo(() => groupSources(citations), [citations]);
+  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  const [focus, setFocus] = useState<{ number: number; id: number } | null>(null);
+
+  const toggle = (row: number, isOpen: boolean) =>
+    setOpen((prev) => {
+      if (prev.has(row) === isOpen) return prev;
+      const next = new Set(prev);
+      if (isOpen) next.add(row);
+      else next.delete(row);
+      return next;
+    });
+
+  const cite = (citation: NumberedCitation) => {
+    const { number } = citation;
+    const row = groups.findIndex((g) => g.quotes.some((q) => q.number === number));
+    toggle(row, true);
+    setFocus((prev) => ({ number, id: (prev?.id ?? 0) + 1 }));
+    onCite(citation.page, citation.quote);
+  };
 
   return (
     <motion.div
@@ -25,54 +55,39 @@ export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
       transition={{ duration: 0.3, ease: "easeOut" }}
       className={`flex ${isUser ? "justify-end" : "justify-start"}`}
     >
-      <div className={`max-w-2xl ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+      <div
+        className={`flex max-w-2xl min-w-0 flex-col ${isUser ? "items-end" : "w-full items-start"}`}
+      >
         {!isUser && (
-          <span className="mb-1 ml-1 text-[11px] font-medium text-neutral-500">
-            Velox
-          </span>
+          <span className="mb-1 ml-1 text-[11px] font-medium text-neutral-500">Velox</span>
         )}
         <div
-          className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+          className={`max-w-full rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ${
             isUser
-              ? "rounded-br-md bg-neutral-950 text-white"
+              ? "rounded-br-md bg-neutral-950 whitespace-pre-wrap text-white"
               : "rounded-bl-md border border-neutral-200 bg-white text-neutral-950"
           }`}
         >
-          <span
-            dangerouslySetInnerHTML={{
-              __html: renderContent(
-                isUser ? message.content : message.content.replace(/\s?\[\d+(?:[,-]\d+)*\]/g, ""),
-              ),
-            }}
-          />
+          {isUser ? (
+            message.content
+          ) : (
+            <AnswerText text={message.content} citations={citations} onCite={cite} />
+          )}
           {message.isStreaming && (
-            <span className="ml-0.5 inline-block animate-pulse text-current">
-              ▍
-            </span>
+            <span className="ml-0.5 inline-block animate-pulse text-current">▍</span>
           )}
         </div>
-        {!isUser && message.sources && message.sources.length > 0 && !message.isStreaming && (() => {
-          const topSources = [...message.sources]
-            .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-            .filter((s, i, arr) => arr.findIndex((x) => x.pageStart === s.pageStart) === i)
-            .slice(0, 3);
-          return topSources.length > 0 ? (
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.2 }}
-            className="mt-2 ml-1"
-          >
-            <span className="mb-1 block text-xs text-neutral-500">Sources</span>
-            <div className="flex flex-wrap gap-1.5">
-              {topSources.map((s) => (
-                  <SourceBadge key={s.chunkId} source={s} />
-                ))}
-            </div>
-          </motion.div>
-          ) : null;
-        })()}
+        {!message.isStreaming && groups.length > 0 && (
+          <SourceList
+            fileName={fileName}
+            groups={groups}
+            open={open}
+            onToggle={toggle}
+            focus={focus}
+            onShow={onShow}
+          />
+        )}
       </div>
     </motion.div>
   );
-}
+});

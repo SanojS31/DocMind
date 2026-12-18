@@ -608,10 +608,52 @@ describe("GET /:id/pages", () => {
     expect(res.body.pages).toEqual([{ page: 1, text: "Opening paragraph.\n\nClosing paragraph." }]);
   });
 
+  it("returns only the first characters of the first page with ?chars=", async () => {
+    const session = await signUp("pageschars");
+    const opening = "Opening words of the memo. ".repeat(40).trim();
+    const id = await indexedDoc(session, txt(), "long.txt", [
+      { text: opening, pageStart: null },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        text: `Later section ${i + 1}.`,
+        pageStart: null,
+      })),
+    ]);
+    const res = await request(app).get(`${DOCS}/${id}/pages?chars=400`).set(authed(session));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      pages: [{ page: 1, text: opening.slice(0, 400).trimEnd() }],
+      total: 1,
+      nextOffset: null,
+    });
+  });
+
+  it("joins as many short chunks as ?chars= needs, without crossing into page 2", async () => {
+    const session = await signUp("pagescharsjoin");
+    const id = await indexedDoc(session, pdf(), "short.pdf", [
+      ...Array.from({ length: 10 }, (_, i) => ({ text: `Line ${i + 1}.`, pageStart: 1 })),
+      { text: "Page two text.", pageStart: 2 },
+    ]);
+    const res = await request(app).get(`${DOCS}/${id}/pages?chars=400`).set(authed(session));
+    const pageOne = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+    expect(res.body).toEqual({
+      pages: [{ page: 1, text: pageOne }],
+      total: 2,
+      nextOffset: null,
+    });
+  });
+
   it("validates the query and caps the page size at 200", async () => {
     const session = await signUp("pagesquery");
     const id = await indexedDoc(session, pdf(), "q.pdf", [{ text: "x", pageStart: 1 }]);
-    for (const query of ["limit=201", "limit=0", "offset=-1", "offset=abc"]) {
+    for (const query of [
+      "limit=201",
+      "limit=0",
+      "offset=-1",
+      "offset=abc",
+      "chars=0",
+      "chars=5001",
+      "chars=abc",
+    ]) {
       const res = await request(app).get(`${DOCS}/${id}/pages?${query}`).set(authed(session));
       expect(res.status).toBe(400);
     }

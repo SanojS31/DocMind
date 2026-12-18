@@ -33,7 +33,15 @@ export function useDocuments() {
     select: (data) => data.documents,
     refetchInterval: (query) => {
       const docs = query.state.data?.documents;
-      if (docs?.some((d) => d.status === "UPLOADED" || d.status === "QUEUED" || d.status === "PROCESSING" || d.status === "DELETING")) {
+      if (
+        docs?.some(
+          (d) =>
+            d.status === "UPLOADED" ||
+            d.status === "QUEUED" ||
+            d.status === "PROCESSING" ||
+            d.status === "DELETING",
+        )
+      ) {
         return 3000;
       }
       return false;
@@ -69,11 +77,60 @@ export function useUploadDocument() {
   });
 }
 
+/** Keyed under "documents" so every upload, delete or retry refreshes it too. */
+export function useDocumentStats() {
+  return useQuery({
+    queryKey: ["documents", "stats"],
+    queryFn: () => api<DocumentStats>("/documents/stats"),
+  });
+}
+
+/** The start of the first page, for documents the browser cannot render (DOCX, TXT). */
+export function useFirstPageText(doc: Document, chars: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["documents", doc.id, "first-page", chars, doc.updatedAt],
+    queryFn: () =>
+      api<{ pages: { page: number; text: string }[] }>(`/documents/${doc.id}/pages?chars=${chars}`),
+    select: (data) => data.pages[0]?.text ?? "",
+    enabled: enabled && doc.status === "INDEXED",
+    staleTime: Infinity,
+  });
+}
+
+/** The whole text, for documents the browser cannot render (DOCX, TXT). */
+export function useDocumentText(doc: Document) {
+  return useQuery({
+    queryKey: ["documents", doc.id, "text", doc.updatedAt],
+    queryFn: async () => {
+      const pages: { page: number; text: string }[] = [];
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const res: { pages: typeof pages; nextOffset: number | null } = await api(
+          `/documents/${doc.id}/pages?offset=${offset}`,
+        );
+        pages.push(...res.pages);
+        offset = res.nextOffset;
+      }
+      return pages;
+    },
+    staleTime: Infinity,
+  });
+}
+
+export function useRetryDocument() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api(`/documents/${id}/retry`, { method: "POST" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["documents"] });
+    },
+  });
+}
+
 export function useDeleteDocument() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      api(`/documents/${id}`, { method: "DELETE" }),
+    mutationFn: (id: string) => api(`/documents/${id}`, { method: "DELETE" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
     },

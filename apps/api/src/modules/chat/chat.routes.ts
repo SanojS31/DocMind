@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { ERROR_CODES, isObjectId } from "@docmind/shared";
+import { ERROR_CODES, isObjectId, type ChatEvent } from "@docmind/shared";
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
 import { requireAuth } from "../../middleware/require-auth.js";
@@ -60,16 +60,15 @@ export function createChatRouter({ config, ...chatDeps }: Deps): Router {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
+    const send = (event: ChatEvent) =>
+      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+
     try {
-      for await (const event of chatService.ask({ userId, documentId, question })) {
-        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-      }
+      for await (const event of chatService.ask({ userId, documentId, question })) send(event);
     } catch (err) {
       chatDeps.logger.error({ err, documentId }, "chat stream error");
-      res.write(
-        `event: error\ndata: ${JSON.stringify({ type: "error", message: "Internal error" })}\n\n`,
-      );
-      res.write(`event: done\ndata: ${JSON.stringify({ type: "done" })}\n\n`);
+      send({ type: "error", message: "Internal error" });
+      send({ type: "done", citations: [] });
     } finally {
       res.end();
     }

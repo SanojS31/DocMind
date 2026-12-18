@@ -61,6 +61,79 @@ input:-webkit-autofill:focus {
   border-radius: 8px;
 }
 
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.progress-indeterminate {
+  animation: indeterminate 1.4s ease-in-out infinite;
+}
+
+/* Positions the invisible, selectable text pdf.js lays over a page. Sizes follow --total-scale-factor. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  text-size-adjust: none;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer .markedContent {
+  display: contents;
+}
+
+.textLayer ::selection {
+  color: transparent;
+  background: rgb(0 0 0 / 0.2);
+}
+
+mark.quote-hit {
+  color: #ffffff;
+  background: #0a0a0a;
+  transition:
+    color 150ms ease-out,
+    background-color 500ms ease-out;
+}
+
+mark.quote-hit[data-settled] {
+  color: inherit;
+  background: #e5e5e5;
+}
+
+/* Lets the rendered page show through the settled mark instead of being covered by it. */
+.textLayer:has(mark[data-settled]) {
+  mix-blend-mode: multiply;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

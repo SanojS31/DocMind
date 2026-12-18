@@ -92,6 +92,9 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
           )}
         </button>
       </form>
+      <p className="mt-2 text-center text-xs text-neutral-400">
+        Answers cite the exact passage. Check the source before relying on it.
+      </p>
     </div>
   );
 }

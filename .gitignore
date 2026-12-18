@@ -10,3 +10,4 @@ coverage/
 
 jar.txt
 messy_tables.pdf
+*.tsbuildinfo

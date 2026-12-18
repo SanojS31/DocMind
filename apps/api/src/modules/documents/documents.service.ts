@@ -23,6 +23,7 @@ import {
   INGESTION_ERRORS,
   INGESTION_RUN_STATUS,
   isObjectId,
+  type DocumentPage,
   type DocumentPagesResponse,
   type DocumentStats,
   type IngestionStage,
@@ -32,7 +33,7 @@ import {
 import type { Config } from "../../config.js";
 import { AppError } from "../../lib/errors.js";
 import type { Logger } from "../../lib/logger.js";
-import { buildPages } from "./pages.js";
+import { buildPages, countPages, type StoredChunk } from "./pages.js";
 import type { ParsedUpload } from "./upload.js";
 
 interface DocLike {
@@ -81,6 +82,55 @@ export function inlineDisposition(fileName: string): string {
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
   );
   return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+const CHUNK_TEXT_FIELDS = { _id: 0, chunkIndex: 1, text: 1, pageStart: 1, pageEnd: 1 } as const;
+const CHUNK_LAYOUT_FIELDS = { _id: 0, chunkIndex: 1, pageStart: 1, pageEnd: 1 } as const;
+/** Chunks fetched per round trip while building a preview; a few chunks usually cover page 1. */
+const PREVIEW_BATCH = 4;
+
+interface ChunkRow {
+  chunkIndex: number;
+  text?: string;
+  pageStart?: number | null;
+  pageEnd?: number | null;
+}
+
+const toStoredChunk = (c: ChunkRow): StoredChunk => ({
+  chunkIndex: c.chunkIndex,
+  text: c.text ?? "",
+  pageStart: c.pageStart ?? null,
+  pageEnd: c.pageEnd ?? null,
+});
+
+/**
+ * The first `chars` characters of the first page, reading only as many chunks as that needs.
+ * The page total comes from page numbers alone, so no other chunk text is loaded.
+ */
+async function firstPagePreview(
+  filter: { documentId: string; ingestionVersion: number },
+  chars: number,
+): Promise<DocumentPagesResponse> {
+  const layout = await DocumentChunk.find(filter, CHUNK_LAYOUT_FIELDS).lean();
+  const head: StoredChunk[] = [];
+  let pages: DocumentPage[] = [];
+  for (let skip = 0; skip < layout.length; skip += PREVIEW_BATCH) {
+    const batch = await DocumentChunk.find(filter, CHUNK_TEXT_FIELDS)
+      .sort({ chunkIndex: 1 })
+      .skip(skip)
+      .limit(PREVIEW_BATCH)
+      .lean();
+    head.push(...batch.map(toStoredChunk));
+    pages = buildPages(head);
+    // A second page means the first one is complete.
+    if (pages.length > 1 || (pages[0]?.text.length ?? 0) >= chars) break;
+  }
+  const first = pages[0];
+  return {
+    pages: first ? [{ page: first.page, text: first.text.slice(0, chars).trimEnd() }] : [],
+    total: countPages(layout.map(toStoredChunk)),
+    nextOffset: null,
+  };
 }
 
 const notFound = () => new AppError(404, ERROR_CODES.NOT_FOUND, "Document not found");
@@ -277,22 +327,15 @@ export function createDocumentsService({ config, storage, queue, cleanupQueue, l
     async pages(
       userId: string,
       id: string,
-      options: { offset: number; limit: number },
+      options: { offset: number; limit: number; chars?: number },
     ): Promise<DocumentPagesResponse> {
       const doc = await findOwned(userId, id);
       if (doc.status !== DOCUMENT_STATUS.INDEXED) throw notReady();
-      const chunks = await DocumentChunk.find(
-        { documentId: doc.id, ingestionVersion: doc.activeIngestionVersion },
-        { _id: 0, chunkIndex: 1, text: 1, pageStart: 1, pageEnd: 1 },
-      ).lean();
-      const all = buildPages(
-        chunks.map((c) => ({
-          chunkIndex: c.chunkIndex,
-          text: c.text,
-          pageStart: c.pageStart ?? null,
-          pageEnd: c.pageEnd ?? null,
-        })),
-      );
+      const filter = { documentId: doc.id, ingestionVersion: doc.activeIngestionVersion };
+      if (options.chars !== undefined) return firstPagePreview(filter, options.chars);
+
+      const chunks = await DocumentChunk.find(filter, CHUNK_TEXT_FIELDS).lean();
+      const all = buildPages(chunks.map(toStoredChunk));
       const end = options.offset + options.limit;
       return {
         pages: all.slice(options.offset, end),

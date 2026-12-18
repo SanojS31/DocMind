@@ -144,7 +144,12 @@ export function createApp({
       });
     const chatGenerator =
       generator ??
-      createGenerator({ apiKey: config.gemini.apiKey!, model: config.gemini.chatModel });
+      createGenerator({
+        apiKey: config.gemini.apiKey!,
+        model: config.gemini.chatModel,
+        onDroppedQuote: (dropped) =>
+          logger.debug(dropped, "dropped a quote that is not in its source"),
+      });
 
     api.use(
       "/chat",

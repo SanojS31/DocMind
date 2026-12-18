@@ -1,6 +1,6 @@
-import type { ChatEvent, Generator, Retriever } from "@docmind/ai-rag";
+import type { Generator, Retriever } from "@docmind/ai-rag";
 import { Document } from "@docmind/core";
-import { DOCUMENT_STATUS } from "@docmind/shared";
+import { DOCUMENT_STATUS, NO_ANSWER_TEXT, type ChatEvent } from "@docmind/shared";
 import type { Logger } from "../../lib/logger.js";
 
 export interface ChatDeps {
@@ -23,27 +23,23 @@ export function createChatService(deps: ChatDeps) {
       const doc = await Document.findOne({ _id: documentId, userId });
       if (!doc) {
         yield { type: "error", message: "Document not found" };
-        yield { type: "done" };
+        yield { type: "done", citations: [] };
         return;
       }
       if (doc.status !== DOCUMENT_STATUS.INDEXED) {
         yield { type: "error", message: "Document is not ready for questions" };
-        yield { type: "done" };
+        yield { type: "done", citations: [] };
         return;
       }
 
       const chunks = await deps.retriever.retrieve(question, userId, documentId);
       if (chunks.length === 0) {
-        yield {
-          type: "chunk",
-          text: "I couldn't find any relevant information in this document to answer your question.",
-        };
-        yield { type: "sources", sources: [] };
-        yield { type: "done" };
+        yield { type: "chunk", text: NO_ANSWER_TEXT };
+        yield { type: "done", citations: [] };
         return;
       }
 
-      yield* deps.generator.generate(question, chunks);
+      yield* deps.generator.generate(question, chunks, documentId);
     },
   };
 }

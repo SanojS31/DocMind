@@ -3,25 +3,33 @@
 import { useCallback, useRef, useState } from "react";
 import { getCsrfToken } from "@/lib/api";
 
-export interface Source {
+// These types mirror packages/shared/src/chat.ts, which also documents the event stream.
+// The grouping in `done` is left out: sources are built from the `citation` events, with numbers.
+
+/** A quote the server has verified against the document. */
+export interface Citation {
   index: number;
   chunkId: string;
-  chunkIndex: number;
+  documentId: string;
   /** null for formats without pages (DOCX, TXT). */
   page: number | null;
-  pageStart: number;
-  pageEnd: number;
   sectionTitle?: string;
-  score: number;
-  /** The cited passage, at most 600 characters. */
-  text: string;
+  quote: string;
 }
+
+type ChatEvent =
+  | { type: "chunk"; text: string }
+  | ({ type: "citation" } & Citation)
+  | { type: "replace"; text: string }
+  | { type: "error"; message: string }
+  | { type: "done" };
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  sources?: Source[];
+  /** One per [index] in the answer, in the same order. */
+  citations?: Citation[];
   isStreaming?: boolean;
 }
 
@@ -33,20 +41,24 @@ export interface UseChatReturn {
   clearMessages: () => void;
 }
 
-function parseSSE(raw: string): Array<{ event: string; data: string }> {
-  const events: Array<{ event: string; data: string }> = [];
-  const blocks = raw.split("\n\n");
-  for (const block of blocks) {
-    if (!block.trim()) continue;
-    let event = "message";
-    let data = "";
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event: ")) event = line.slice(7);
-      else if (line.startsWith("data: ")) data = line.slice(6);
-    }
-    if (data) events.push({ event, data });
+function parseEvent(block: string): ChatEvent | null {
+  const data = block.split("\n").find((line) => line.startsWith("data: "));
+  return data ? (JSON.parse(data.slice(6)) as ChatEvent) : null;
+}
+
+function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
+  switch (event.type) {
+    case "chunk":
+      return { ...message, content: message.content + event.text };
+    case "citation":
+      return { ...message, citations: [...(message.citations ?? []), event] };
+    case "replace":
+      return { ...message, content: event.text, citations: [] };
+    case "done":
+      return { ...message, isStreaming: false };
+    default:
+      return message;
   }
-  return events;
 }
 
 let nextId = 0;
@@ -73,6 +85,8 @@ export function useChat(documentId: string): UseChatReturn {
         content: "",
         isStreaming: true,
       };
+      const update = (change: (message: ChatMessage) => ChatMessage) =>
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? change(m) : m)));
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setIsStreaming(true);
@@ -94,8 +108,8 @@ export function useChat(documentId: string): UseChatReturn {
         });
 
         if (!res.ok) {
-          const body = await res.json().catch(() => ({ message: "Request failed" }));
-          throw new Error((body as { message?: string }).message ?? "Request failed");
+          const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          throw new Error(body.error?.message ?? "Request failed");
         }
 
         const reader = res.body?.getReader();
@@ -109,54 +123,22 @@ export function useChat(documentId: string): UseChatReturn {
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split("\n\n");
-          buffer = parts.pop() ?? "";
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
 
-          for (const part of parts) {
-            const events = parseSSE(part + "\n\n");
-            for (const evt of events) {
-              if (evt.event === "chunk") {
-                const { text } = JSON.parse(evt.data) as { text: string };
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId
-                      ? { ...m, content: m.content + text }
-                      : m,
-                  ),
-                );
-              } else if (evt.event === "sources") {
-                const { sources } = JSON.parse(evt.data) as { sources: Source[] };
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId ? { ...m, sources } : m,
-                  ),
-                );
-              } else if (evt.event === "error") {
-                const { message } = JSON.parse(evt.data) as { message: string };
-                setError(message);
-              } else if (evt.event === "done") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId
-                      ? { ...m, isStreaming: false }
-                      : m,
-                  ),
-                );
-              }
-            }
+          for (const block of blocks) {
+            const event = parseEvent(block);
+            if (!event) continue;
+            if (event.type === "error") setError(event.message);
+            else update((m) => applyEvent(m, event));
           }
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          const msg = err instanceof Error ? err.message : "Connection failed";
-          setError(msg);
+          setError(err instanceof Error ? err.message : "Connection failed");
         }
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, isStreaming: false } : m,
-          ),
-        );
       } finally {
+        update((m) => (m.isStreaming ? { ...m, isStreaming: false } : m));
         setIsStreaming(false);
         abortRef.current = null;
       }
