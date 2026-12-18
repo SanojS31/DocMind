@@ -13,6 +13,8 @@ const apiOrigin = (
 ).replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
+  // Hides the Next.js "N" dev badge (dev only; never shown in production).
+  devIndicators: false,
   // Lets a verification build go to its own folder instead of the dev server's .next.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   async rewrites() {

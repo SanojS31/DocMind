@@ -4,7 +4,7 @@
 
 Ask questions about your documents and get answers backed by verified, clickable quotes.
 
-![Velox](docs/screenshots/chat-split-view.png)
+<img src="docs/screenshots/chat-split-view.png" alt="A PDF next to the chat, with the cited passage highlighted on the page" width="100%">
 
 ## What makes it different
 
@@ -13,6 +13,10 @@ Ask questions about your documents and get answers backed by verified, clickable
 - **A library of documents, not a list of files.** Tiles show the real first page, rendered in the browser with pdf.js.
 - **Documents can't give orders.** The prompt marks sources as untrusted data, and an answer without a single verified quote is replaced.
 - **Hand-rolled RAG.** Chunking, retrieval, prompting and citation parsing are small tested modules, with no LangChain.
+
+| Library with real page thumbnails                                  | Sign-in with interactive crystal                                |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| ![Library with real page thumbnails](docs/screenshots/library.png) | ![Sign-in with interactive crystal](docs/screenshots/login.png) |
 
 ## Architecture
 
