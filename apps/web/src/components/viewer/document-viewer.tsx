@@ -38,13 +38,21 @@ export function ViewerButton({ label, ...props }: ViewerButtonProps) {
 interface DocumentViewerProps {
   doc: Document;
   target: ViewerTarget | null;
+  /** Called when a quote turns out to be on another page than its target says. Must be stable. */
+  onPageFound: (target: ViewerTarget, page: number) => void;
   /** Shown before the file name, e.g. a back link. */
   leading?: ReactNode;
   /** Shown at the end of the header, e.g. a close or collapse button. */
   trailing?: ReactNode;
 }
 
-export function DocumentViewer({ doc, target, leading, trailing }: DocumentViewerProps) {
+export function DocumentViewer({
+  doc,
+  target,
+  onPageFound,
+  leading,
+  trailing,
+}: DocumentViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -146,7 +154,7 @@ export function DocumentViewer({ doc, target, leading, trailing }: DocumentViewe
       >
         <div className="flex min-h-full w-fit min-w-full flex-col gap-4">
           {doc.sourceType === "pdf" ? (
-            <PdfPages docId={doc.id} {...pagesProps} />
+            <PdfPages docId={doc.id} onPageFound={onPageFound} {...pagesProps} />
           ) : (
             <TextPages doc={doc} {...pagesProps} />
           )}

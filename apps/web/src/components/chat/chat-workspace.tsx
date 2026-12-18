@@ -5,7 +5,8 @@ import { useCallback, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, PanelLeftClose, X } from "lucide-react";
 import type { Document } from "@/lib/hooks/use-documents";
-import { useChat } from "@/lib/hooks/use-chat";
+import { useChat, type Citation } from "@/lib/hooks/use-chat";
+import { quoteKey } from "@/lib/citation-numbers";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { ViewerTarget } from "@/lib/viewer/highlight";
 import { DocumentViewer, ViewerButton } from "@/components/viewer/document-viewer";
@@ -44,6 +45,7 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
   const [collapsed, setCollapsed] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [target, setTarget] = useState<ViewerTarget | null>(null);
+  const [foundPages, setFoundPages] = useState<ReadonlyMap<string, number>>(new Map());
   const docked = isDesktop && !collapsed;
 
   const openViewer = useCallback(() => {
@@ -59,21 +61,26 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
   };
 
   const highlight = useCallback(
-    (page: number | null, quote: string) => setTarget({ id: Date.now(), page, quote }),
+    ({ page, chunkId, quote }: Citation) => setTarget({ id: Date.now(), page, chunkId, quote }),
     [],
   );
   const cite = useCallback(
-    (page: number | null, quote: string) => {
-      if (docked) highlight(page, quote);
+    (citation: Citation) => {
+      if (docked) highlight(citation);
     },
     [docked, highlight],
   );
   const show = useCallback(
-    (page: number | null, quote: string) => {
+    (citation: Citation) => {
       openViewer();
-      highlight(page, quote);
+      highlight(citation);
     },
     [openViewer, highlight],
+  );
+  const correctPage = useCallback(
+    (quote: ViewerTarget, page: number) =>
+      setFoundPages((prev) => new Map(prev).set(quoteKey(quote), page)),
+    [],
   );
 
   const chat = (
@@ -119,7 +126,13 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
             </div>
           </div>
         ) : (
-          <MessageList messages={messages} fileName={doc.fileName} onCite={cite} onShow={show} />
+          <MessageList
+            messages={messages}
+            fileName={doc.fileName}
+            foundPages={foundPages}
+            onCite={cite}
+            onShow={show}
+          />
         )}
 
         {error && (
@@ -147,6 +160,7 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
             <DocumentViewer
               doc={doc}
               target={target}
+              onPageFound={correctPage}
               leading={<BackButton />}
               trailing={
                 <ViewerButton label="Hide document" onClick={closeViewer}>
@@ -164,6 +178,7 @@ export function ChatWorkspace({ doc }: { doc: Document }) {
             <DocumentViewer
               doc={doc}
               target={target}
+              onPageFound={correctPage}
               trailing={
                 <ViewerButton label="Close document" onClick={closeViewer}>
                   <X size={16} strokeWidth={1.75} aria-hidden />

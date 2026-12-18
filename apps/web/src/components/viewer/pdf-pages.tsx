@@ -10,13 +10,13 @@ import { SheetSkeleton, ViewerMessage } from "./viewer-message";
 
 const REDRAW_DELAY_MS = 150;
 
-/** The page that really holds the quote: passages can start on one page and end on the next. */
+/** The page that really holds the quote: a citation may only know the page its passage starts on. */
 async function locateQuote(
   pdf: PDFDocumentProxy,
   page: number,
   quote: string,
 ): Promise<number | null> {
-  for (const candidate of [page, page - 1, page + 1]) {
+  for (const candidate of [page, page + 1, page - 1]) {
     if (candidate < 1 || candidate > pdf.numPages) continue;
     const { items } = await (await pdf.getPage(candidate)).getTextContent();
     const texts = items.flatMap((item) => ("str" in item ? [item.str] : []));
@@ -43,9 +43,19 @@ interface PdfPagesProps {
   target: ViewerTarget | null;
   scrollerRef: RefObject<HTMLDivElement | null>;
   onPageCount: (count: number) => void;
+  /** Called when the quote turns out to be on another page than `target.page`. Must be stable. */
+  onPageFound: (target: ViewerTarget, page: number) => void;
 }
 
-export function PdfPages({ docId, width, zoom, target, scrollerRef, onPageCount }: PdfPagesProps) {
+export function PdfPages({
+  docId,
+  width,
+  zoom,
+  target,
+  scrollerRef,
+  onPageCount,
+  onPageFound,
+}: PdfPagesProps) {
   const { data, failed } = usePdf(docId);
   const [highlight, setHighlight] = useState<ViewerTarget | null>(null);
   const settledRef = useRef<number | null>(null);
@@ -92,12 +102,13 @@ export function PdfPages({ docId, width, zoom, target, scrollerRef, onPageCount 
           scrollToElement(scroller, el, { smooth: false });
         }
         setHighlight({ ...target, page: found });
+        if (found !== target.page) onPageFound(target, found);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [data, laidOut, target, scrollerRef]);
+  }, [data, laidOut, target, scrollerRef, onPageFound]);
 
   if (failed) return <ViewerMessage>This document could not be displayed.</ViewerMessage>;
   if (!data || !laidOut) return <SheetSkeleton />;

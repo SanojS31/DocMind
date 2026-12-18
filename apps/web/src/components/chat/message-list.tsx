@@ -2,14 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "@/lib/hooks/use-chat";
-import { ChatMessageBubble, type CitationHandlers } from "./chat-message";
+import { ChatMessageBubble, type CitationProps } from "./chat-message";
 
-interface MessageListProps extends CitationHandlers {
+interface MessageListProps extends CitationProps {
   messages: ChatMessage[];
   fileName: string;
 }
 
-export function MessageList({ messages, fileName, onCite, onShow }: MessageListProps) {
+export function MessageList({ messages, fileName, foundPages, onCite, onShow }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,6 +23,7 @@ export function MessageList({ messages, fileName, onCite, onShow }: MessageListP
           key={msg.id}
           message={msg}
           fileName={fileName}
+          foundPages={foundPages}
           onCite={onCite}
           onShow={onShow}
         />

@@ -103,9 +103,28 @@ describe("chunkBlocks", () => {
       expect(chunk.pageEnd ?? 0).toBeGreaterThanOrEqual(chunk.pageStart ?? 0);
   });
 
+  it("records which part of the text is on which page, overlap included", () => {
+    const tags = ["x", "y", "z"];
+    const chunks = chunkBlocks(
+      tags.map((tag, i) => para(sentences(12, tag), i + 1)),
+      options,
+    );
+    expect(chunks.some((c) => c.pageSpans.length > 1)).toBe(true);
+    for (const { text, pageStart, pageEnd, pageSpans } of chunks) {
+      expect(pageSpans[0]).toMatchObject({ page: pageStart, start: 0 });
+      expect(pageSpans.at(-1)).toMatchObject({ page: pageEnd, end: text.length });
+      for (const { page, start, end } of pageSpans) {
+        const tag = tags[page - 1];
+        const part = text.slice(start, end);
+        expect(part).toMatch(/^Sentence .* in detail\.$/);
+        expect(part.match(/Sentence \w/g)?.every((s) => s === `Sentence ${tag}`)).toBe(true);
+      }
+    }
+  });
+
   it("leaves pages empty for formats without pages", () => {
     const chunks = chunkBlocks([para("No pages here.")], options);
-    expect(chunks[0]).toMatchObject({ pageStart: null, pageEnd: null });
+    expect(chunks[0]).toMatchObject({ pageStart: null, pageEnd: null, pageSpans: [] });
   });
 
   it("never cuts a table row or list item in the middle", () => {
@@ -219,7 +238,10 @@ describe("tables", () => {
     const chunks = chunkBlocks([table(25), { ...table(25, false), header, page: 2 }], options);
     const secondPage = chunks.filter((c) => c.pageStart === 2);
     expect(secondPage.length).toBeGreaterThan(0);
-    for (const chunk of secondPage) expect(chunk.text.split("\n")[0]).toBe(header);
+    for (const chunk of secondPage) {
+      expect(chunk.text.split("\n")[0]).toBe(header);
+      expect(chunk.pageSpans).toEqual([{ page: 2, start: 0, end: chunk.text.length }]);
+    }
   });
 
   it("does not add anything to tables without a header or to normal text", () => {

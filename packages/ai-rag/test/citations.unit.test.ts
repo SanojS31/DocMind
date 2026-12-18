@@ -6,6 +6,7 @@ import {
   normalizeQuote,
   streamWithCitations,
 } from "../src/citations.js";
+import { chunkBlocks } from "../src/chunker.js";
 import type { RetrievedChunk } from "../src/retriever.js";
 
 const chunk = (
@@ -220,6 +221,50 @@ describe("streamWithCitations", () => {
       [null, [1]],
       [null, [2]],
     ]);
+  });
+});
+
+describe("the page of a citation", () => {
+  // Markdown and double spaces make raw offsets differ from those in the normalized text.
+  const [draft] = chunkBlocks([
+    { type: "heading", text: "**Refund**  __policy__", level: 1, page: 4 },
+    { type: "paragraph", text: "Refunds are **always**   paid within 14 days.", page: 4 },
+    { type: "paragraph", text: "Shipping costs are *never* refunded.", page: 5 },
+    { type: "table", text: "Region | Days\nEurope | 3", page: 6 },
+  ]);
+  const { pageSpans, ...old } = {
+    ...chunk({ chunkId: "c1", text: draft!.text, pageStart: 4, pageEnd: 6 }),
+    pageSpans: draft!.pageSpans,
+  };
+
+  const pageOf = async (quote: string, source: RetrievedChunk = { ...old, pageSpans }) => {
+    const { citations, groups } = await run([`A [[1|"${quote}"]]`], { chunks: [source] });
+    expect(citations).toHaveLength(1);
+    const [citation] = citations;
+    expect(groups?.[0]?.page).toBe(citation?.type === "citation" && citation.page);
+    return groups?.[0]?.page;
+  };
+
+  it("is the start page for a quote on the start page", async () => {
+    expect(await pageOf("Refund policy")).toBe(4);
+    expect(await pageOf("paid within 14 days.")).toBe(4);
+  });
+
+  it("is the next page for a quote on the next page, from its first word on", async () => {
+    expect(await pageOf("Shipping costs are never")).toBe(5);
+    expect(await pageOf("refunded.")).toBe(5);
+    expect(await pageOf("Region | Days")).toBe(6);
+    expect(await pageOf("Europe | 3")).toBe(6);
+  });
+
+  it("is the page a quote starts on when it crosses the boundary", async () => {
+    expect(await pageOf("within 14 days. Shipping costs")).toBe(4);
+    expect(await pageOf("never refunded. Region")).toBe(5);
+  });
+
+  it("is the start page for an old chunk without spans", async () => {
+    expect(await pageOf("Shipping costs are never", old)).toBe(4);
+    expect(await pageOf("Shipping costs are never", { ...old, pageSpans: [] })).toBe(4);
   });
 });
 

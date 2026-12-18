@@ -111,17 +111,33 @@ describe("createRetriever", () => {
 
   it("defaults to null page numbers when chunk has none", async () => {
     const deps = makeDeps({
-      getChunks: vi.fn().mockResolvedValue([
-        { _id: "c0", chunkIndex: 0, text: "no pages", pageStart: null, pageEnd: null },
-      ]),
-      search: vi.fn().mockResolvedValue([
-        { id: "a", score: 0.8, payload: { chunkIndex: 0 } },
-      ]),
+      getChunks: vi
+        .fn()
+        .mockResolvedValue([
+          { _id: "c0", chunkIndex: 0, text: "no pages", pageStart: null, pageEnd: null },
+        ]),
+      search: vi.fn().mockResolvedValue([{ id: "a", score: 0.8, payload: { chunkIndex: 0 } }]),
     });
     const retriever = createRetriever(deps);
     const result = await retriever.retrieve("q", "u1", "d1");
     expect(result[0]!.pageStart).toBe(0);
     expect(result[0]!.pageEnd).toBe(0);
+  });
+
+  it("passes page spans on, and leaves them out for chunks stored without them", async () => {
+    const pageSpans = [
+      { page: 2, start: 0, end: 5 },
+      { page: 3, start: 6, end: 9 },
+    ];
+    const deps = makeDeps({
+      getChunks: vi.fn().mockResolvedValue([
+        { _id: "c0", chunkIndex: 0, text: "chunk one", pageStart: 2, pageEnd: 3, pageSpans },
+        { _id: "c1", chunkIndex: 1, text: "chunk two", pageStart: 3, pageEnd: 3 },
+      ]),
+    });
+    const result = await createRetriever(deps).retrieve("q", "u1", "d1");
+    expect(result[0]!.pageSpans).toEqual(pageSpans);
+    expect(result[1]).not.toHaveProperty("pageSpans");
   });
 
   it("passes userId and documentId to search", async () => {

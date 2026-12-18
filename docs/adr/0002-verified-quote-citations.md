@@ -17,6 +17,10 @@ whitespace, markdown and typographic quotes are ignored. A match becomes `[n]` p
 event. Anything else is removed and logged. `NOT_FOUND`, or an answer with no verified quote at all,
 becomes a fixed "couldn't find a reliable answer" message.
 
+A passage can run over a page break, so each chunk stores which part of its text is on which page, and
+a citation names the page its quote starts on. Chunks indexed before that only know their first page.
+The viewer corrects the label when it finds the quote on a neighbouring page.
+
 ## Consequences
 
 - Every citation shown is text that exists in the document, so the viewer can highlight it.

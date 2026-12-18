@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Block, ChunkDraft } from "@docmind/shared";
+import type { Block, ChunkDraft, PageSpan } from "@docmind/shared";
 
 export interface ChunkOptions {
   /** Aim for chunks of about this many tokens. */
@@ -128,8 +128,26 @@ function toUnits(blocks: Block[], maxTokens: number): Unit[] {
   return units;
 }
 
-function render(units: Unit[]): string {
-  return units.map((u, i) => (i === 0 ? u.text : u.sep + u.text)).join("");
+/** Joins units into the chunk text and records which part of it comes from which page. */
+function render(units: Unit[]): { text: string; pageSpans: PageSpan[] } {
+  const first = units[0];
+  // A chunk that starts in the middle of a table gets the column names, so every number keeps its meaning.
+  let text = first?.table?.header && !first.table.isHeaderRow ? `${first.table.header}\n` : "";
+  const pageSpans: PageSpan[] = [];
+  units.forEach((unit, i) => {
+    if (i > 0) text += unit.sep;
+    // The repeated column names count as part of the first row's page.
+    const start = i === 0 ? 0 : text.length;
+    let own = unit.text;
+    if (i === 0) own = own.trimStart();
+    if (i === units.length - 1) own = own.trimEnd();
+    text += own;
+    if (unit.page === null) return;
+    const last = pageSpans.at(-1);
+    if (last?.page === unit.page) last.end = text.length;
+    else pageSpans.push({ page: unit.page, start, end: text.length });
+  });
+  return { text, pageSpans };
 }
 
 function overlapTail(units: Unit[], overlapTokens: number): Unit[] {
@@ -165,10 +183,7 @@ export function chunkBlocks(
 
   const emit = (): void => {
     if (current.every((u) => u.heading)) return;
-    let text = render(current).trim();
-    // A chunk that starts in the middle of a table gets the column names, so every number keeps its meaning.
-    const first = current[0];
-    if (first?.table?.header && !first.table.isHeaderRow) text = `${first.table.header}\n${text}`;
+    const { text, pageSpans } = render(current);
     const pages = current.map((u) => u.page).filter((p): p is number => p !== null);
     chunks.push({
       chunkIndex: chunks.length,
@@ -176,6 +191,7 @@ export function chunkBlocks(
       sectionTitle: current[0]?.section ?? null,
       pageStart: pages.length ? Math.min(...pages) : null,
       pageEnd: pages.length ? Math.max(...pages) : null,
+      pageSpans,
       tokenCount: estimateTokens(text),
       contentHash: createHash("sha256").update(text).digest("hex"),
     });

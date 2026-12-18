@@ -5,6 +5,7 @@ export interface ViewerTarget {
   id: number;
   /** null for formats without pages (DOCX, TXT). */
   page: number | null;
+  chunkId: string;
   quote: string;
 }
 

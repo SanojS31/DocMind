@@ -3,15 +3,17 @@
 import { useEffect, useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import type { SourceGroup } from "@/lib/citation-numbers";
+import type { Citation } from "@/lib/hooks/use-chat";
 
 interface SourceListProps {
   fileName: string;
   groups: SourceGroup[];
+  /** The numbers of the quotes whose row is open. */
   open: ReadonlySet<number>;
-  onToggle: (row: number, open: boolean) => void;
+  onToggle: (group: SourceGroup, open: boolean) => void;
   /** The quote to scroll to. A new `id` scrolls to the same quote again. */
   focus: { number: number; id: number } | null;
-  onShow: (page: number | null, quote: string) => void;
+  onShow: (citation: Citation) => void;
 }
 
 export function SourceList({ fileName, groups, open, onToggle, focus, onShow }: SourceListProps) {
@@ -31,8 +33,8 @@ export function SourceList({ fileName, groups, open, onToggle, focus, onShow }: 
         {groups.map((group, row) => (
           <details
             key={row}
-            open={open.has(row)}
-            onToggle={(e) => onToggle(row, e.currentTarget.open)}
+            open={group.quotes.some((q) => open.has(q.number))}
+            onToggle={(e) => onToggle(group, e.currentTarget.open)}
             className="group text-sm"
           >
             <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 text-neutral-950 [&::-webkit-details-marker]:hidden">
@@ -55,18 +57,22 @@ export function SourceList({ fileName, groups, open, onToggle, focus, onShow }: 
               )}
             </summary>
             <div className="space-y-4 pb-4">
-              {group.quotes.map(({ number, quote }) => (
-                <div key={number} data-citation={number} className="flex scroll-my-4 gap-2">
+              {group.quotes.map((citation) => (
+                <div
+                  key={citation.number}
+                  data-citation={citation.number}
+                  className="flex scroll-my-4 gap-2"
+                >
                   <span className="min-w-3.5 shrink-0 text-center text-xs leading-[1.4375rem] text-neutral-500 tabular-nums">
-                    {number}
+                    {citation.number}
                   </span>
                   <div className="min-w-0">
                     <blockquote className="border-l-2 border-neutral-950 pl-3 leading-relaxed text-neutral-700">
-                      <mark className="bg-neutral-100 text-inherit">{quote}</mark>
+                      <mark className="bg-neutral-100 text-inherit">{citation.quote}</mark>
                     </blockquote>
                     <button
                       type="button"
-                      onClick={() => onShow(group.page, quote)}
+                      onClick={() => onShow(citation)}
                       className="mt-2 cursor-pointer text-xs font-medium text-black underline underline-offset-4"
                     >
                       Show in document →

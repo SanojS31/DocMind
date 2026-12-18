@@ -1,3 +1,4 @@
+import type { PageSpan } from "@docmind/shared";
 import type { EmbeddingProvider } from "./embeddings.js";
 
 export interface RetrievedChunk {
@@ -7,6 +8,8 @@ export interface RetrievedChunk {
   sectionTitle?: string;
   pageStart: number;
   pageEnd: number;
+  /** Missing for formats without pages and for chunks indexed before spans were stored. */
+  pageSpans?: PageSpan[];
   score: number;
 }
 
@@ -48,6 +51,7 @@ export interface RetrieverDeps {
       sectionTitle?: string | null;
       pageStart?: number | null;
       pageEnd?: number | null;
+      pageSpans?: PageSpan[] | null;
     }[]
   >;
 }
@@ -87,6 +91,7 @@ export function createRetriever(deps: RetrieverDeps): Retriever {
           ...(chunk.sectionTitle ? { sectionTitle: chunk.sectionTitle } : {}),
           pageStart: chunk.pageStart ?? 0,
           pageEnd: chunk.pageEnd ?? 0,
+          ...(chunk.pageSpans?.length ? { pageSpans: chunk.pageSpans } : {}),
           score: result.score,
         });
       }

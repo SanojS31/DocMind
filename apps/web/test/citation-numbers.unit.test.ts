@@ -4,6 +4,8 @@ import {
   groupSources,
   numberCitations,
   placeCitations,
+  quoteKey,
+  withFoundPages,
 } from "../src/lib/citation-numbers";
 import type { Citation } from "../src/lib/hooks/use-chat";
 
@@ -95,5 +97,30 @@ describe("groupSources", () => {
       numberCitations([cite(1, "alpha", null), cite(2, "beta", null), cite(1, "gamma", null)]),
     );
     expect(groups.map((g) => g.quotes.map((q) => q.number))).toEqual([[1, 3], [2]]);
+  });
+});
+
+describe("withFoundPages", () => {
+  const citations = [cite(1, "alpha", 4), cite(1, "beta", 4), cite(2, "alpha", 4)];
+  const rows = (found: [Citation, number][]) =>
+    groupSources(
+      numberCitations(
+        withFoundPages(citations, new Map(found.map(([c, page]) => [quoteKey(c), page]))),
+      ),
+    ).map((g) => [g.page, g.quotes.map((q) => q.number)]);
+
+  it("changes nothing while no quote was found elsewhere", () => {
+    expect(rows([])).toEqual([[4, [1, 2, 3]]]);
+  });
+
+  it("moves only the quote that was found to a row with its real page", () => {
+    expect(rows([[cite(1, "**Beta**", 4), 5]])).toEqual([
+      [4, [1, 3]],
+      [5, [2]],
+    ]);
+  });
+
+  it("relabels the row when all its quotes were found on another page", () => {
+    expect(rows(citations.map((c) => [c, 5]))).toEqual([[5, [1, 2, 3]]]);
   });
 });

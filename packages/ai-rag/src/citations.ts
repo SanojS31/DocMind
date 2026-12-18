@@ -48,6 +48,18 @@ export function isVerbatim(quote: string, source: string): boolean {
   return needle.length >= MIN_QUOTE_CHARS && normalizeQuote(source).includes(needle);
 }
 
+/** The page a verified quote starts on, or null for formats without pages. */
+function pageOfQuote(quote: string, chunk: RetrievedChunk): number | null {
+  const at = normalizeQuote(chunk.text).indexOf(normalizeQuote(quote));
+  // `at` counts normalized characters and spans count raw ones, so compare in normalized length.
+  const span = chunk.pageSpans?.findLast(
+    ({ start }) => normalizeQuote(chunk.text.slice(0, start)).length <= at,
+  );
+  // Chunks indexed before spans were stored only know their first page. The retriever reports 0
+  // for formats without pages.
+  return span?.page ?? (chunk.pageStart > 0 ? chunk.pageStart : null);
+}
+
 export function groupCitations(citations: Citation[]): CitationGroup[] {
   const groups = new Map<string, CitationGroup>();
   for (const { documentId, chunkId, page, sectionTitle, index, quote } of citations) {
@@ -330,8 +342,7 @@ export async function* streamWithCitations(
       index: token.index,
       chunkId: chunk.chunkId,
       documentId,
-      // The retriever reports 0 for formats without pages.
-      page: chunk.pageStart > 0 ? chunk.pageStart : null,
+      page: pageOfQuote(token.quote, chunk),
       ...(chunk.sectionTitle ? { sectionTitle: chunk.sectionTitle } : {}),
       quote: token.quote,
     };

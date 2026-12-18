@@ -3,19 +3,27 @@
 import { memo, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import "katex/dist/katex.min.css";
-import { groupSources, numberCitations, type NumberedCitation } from "@/lib/citation-numbers";
-import type { ChatMessage } from "@/lib/hooks/use-chat";
+import {
+  groupSources,
+  numberCitations,
+  withFoundPages,
+  type NumberedCitation,
+  type SourceGroup,
+} from "@/lib/citation-numbers";
+import type { ChatMessage, Citation } from "@/lib/hooks/use-chat";
 import { AnswerText } from "./answer-text";
 import { SourceList } from "./source-list";
 
-export interface CitationHandlers {
+export interface CitationProps {
+  /** Real pages of quotes the viewer found on another page than the server said, by `quoteKey`. */
+  foundPages: ReadonlyMap<string, number>;
   /** An [n] in the answer was clicked: highlight the quote if the document is in view. */
-  onCite: (page: number | null, quote: string) => void;
+  onCite: (citation: Citation) => void;
   /** "Show in document" was clicked: open the document if needed and highlight the quote. */
-  onShow: (page: number | null, quote: string) => void;
+  onShow: (citation: Citation) => void;
 }
 
-interface ChatMessageBubbleProps extends CitationHandlers {
+interface ChatMessageBubbleProps extends CitationProps {
   message: ChatMessage;
   fileName: string;
 }
@@ -23,30 +31,37 @@ interface ChatMessageBubbleProps extends CitationHandlers {
 export const ChatMessageBubble = memo(function ChatMessageBubble({
   message,
   fileName,
+  foundPages,
   onCite,
   onShow,
 }: ChatMessageBubbleProps) {
   const isUser = message.role === "user";
-  const citations = useMemo(() => numberCitations(message.citations ?? []), [message.citations]);
+  const citations = useMemo(
+    () => numberCitations(withFoundPages(message.citations ?? [], foundPages)),
+    [message.citations, foundPages],
+  );
   const groups = useMemo(() => groupSources(citations), [citations]);
+  // Quote numbers rather than rows: a corrected page can move a quote to another row.
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [focus, setFocus] = useState<{ number: number; id: number } | null>(null);
 
-  const toggle = (row: number, isOpen: boolean) =>
+  const toggle = (group: SourceGroup, isOpen: boolean) =>
     setOpen((prev) => {
-      if (prev.has(row) === isOpen) return prev;
+      if (group.quotes.every((q) => prev.has(q.number) === isOpen)) return prev;
       const next = new Set(prev);
-      if (isOpen) next.add(row);
-      else next.delete(row);
+      for (const { number } of group.quotes) {
+        if (isOpen) next.add(number);
+        else next.delete(number);
+      }
       return next;
     });
 
   const cite = (citation: NumberedCitation) => {
     const { number } = citation;
-    const row = groups.findIndex((g) => g.quotes.some((q) => q.number === number));
-    toggle(row, true);
+    const group = groups.find((g) => g.quotes.some((q) => q.number === number));
+    if (group) toggle(group, true);
     setFocus((prev) => ({ number, id: (prev?.id ?? 0) + 1 }));
-    onCite(citation.page, citation.quote);
+    onCite(citation);
   };
 
   return (

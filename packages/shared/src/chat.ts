@@ -7,7 +7,7 @@ export interface Citation {
   index: number;
   chunkId: string;
   documentId: string;
-  /** First page of the passage, or null for formats without pages (DOCX, TXT). */
+  /** The page the quote starts on, or null for formats without pages (DOCX, TXT). */
   page: number | null;
   sectionTitle?: string;
   quote: string;

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Document, DocumentChunk, IngestionRun, newObjectId, type Storage } from "@docmind/core";
 import { createProcessor } from "../src/processor.js";
 import { DOCUMENT_STATUS, INGESTION_ERRORS, INGESTION_RUN_STATUS } from "@docmind/shared";
-import { buildPdf } from "../../../packages/parsers/test/pdf-fixture.js";
+import { buildPdf, prose } from "../../../packages/parsers/test/pdf-fixture.js";
 import { fakeJob, seedDocument, startWorkerTestInfra, type WorkerTestInfra } from "./helpers.js";
 
 let infra: WorkerTestInfra;
@@ -91,6 +91,20 @@ describe("processor: success", () => {
       expect(String(c.userId)).toBe(seeded.userId);
       expect(c.ingestionVersion).toBe(1);
     });
+  });
+
+  it("stores which part of a chunk is on which page of a PDF", async () => {
+    const bytes = buildPdf([prose(4, "first"), prose(4, "second")]);
+    const seeded = await seedDocument(infra, { sourceType: "pdf", bytes });
+    await makeProcessor()(fakeJob(seeded.data));
+
+    const chunk = await DocumentChunk.findOne({ documentId: seeded.documentId }).lean();
+    const parts = chunk?.pageSpans?.map((s) => [s.page, chunk.text.slice(s.start, s.end)]);
+    expect(parts).toEqual([
+      [1, expect.stringMatching(/^This is sentence 1 of the first .* count\.$/)],
+      [2, expect.stringMatching(/^This is sentence 1 of the second .* count\.$/)],
+    ]);
+    expect(Object.keys(chunk?.pageSpans?.[0] ?? {})).toEqual(["page", "start", "end"]);
   });
 
   it("splits long text into several chunks", async () => {

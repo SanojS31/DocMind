@@ -139,6 +139,7 @@ export function createApp({
             sectionTitle: c.sectionTitle as string | null,
             pageStart: c.pageStart as number | null,
             pageEnd: c.pageEnd as number | null,
+            pageSpans: c.pageSpans,
           }));
         },
       });

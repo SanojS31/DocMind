@@ -20,11 +20,24 @@ const CLOSE = "\uE001";
 /** Matches one group of citations in text returned by `placeCitations`; captures "2,3". */
 export const CITATION_MARK = new RegExp(`${OPEN}([\\d,]+)${CLOSE}`);
 
+/** The same quote from the same passage, whatever its case, spacing or markdown. */
+export const quoteKey = ({ chunkId, quote }: Pick<Citation, "chunkId" | "quote">) =>
+  `${chunkId}\n${compactText(quote)}`;
+
+/** Replaces the page of every quote the viewer has found on another page, by `quoteKey`. */
+export function withFoundPages<T extends Citation>(
+  citations: T[],
+  foundPages: ReadonlyMap<string, number>,
+): T[] {
+  if (foundPages.size === 0) return citations;
+  return citations.map((c) => ({ ...c, page: foundPages.get(quoteKey(c)) ?? c.page }));
+}
+
 /** Numbers citation events 1, 2, 3… by first appearance. A repeated quote keeps its number. */
 export function numberCitations(citations: Citation[]): NumberedCitation[] {
   const numbers = new Map<string, number>();
   return citations.map((citation) => {
-    const key = `${citation.chunkId}\n${compactText(citation.quote)}`;
+    const key = quoteKey(citation);
     const number = numbers.get(key) ?? numbers.size + 1;
     numbers.set(key, number);
     return { ...citation, number };

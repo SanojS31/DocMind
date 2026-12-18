@@ -17,12 +17,21 @@ export interface ParsedDocument {
   characterCount: number;
 }
 
+/** The part of a chunk's text, characters `start` to `end` (exclusive), that is on one page. */
+export interface PageSpan {
+  page: number;
+  start: number;
+  end: number;
+}
+
 export interface ChunkDraft {
   chunkIndex: number;
   text: string;
   sectionTitle: string | null;
   pageStart: number | null;
   pageEnd: number | null;
+  /** In reading order; empty for formats without pages. */
+  pageSpans: PageSpan[];
   tokenCount: number;
   contentHash: string;
 }
